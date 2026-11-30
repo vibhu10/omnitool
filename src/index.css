@@ -1,40 +1,72 @@
 :root {
-  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+  font-family: 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
   line-height: 1.5;
   font-weight: 400;
-  color: #eef2ff;
-  background-color: #0b1020;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  --app-bg: #11141b;
+  --sidebar-bg: #161a23;
+  --surface: #1a1f2a;
+  --surface-raised: #212836;
+  --surface-hover: #262f40;
+  --field-bg: #141923;
+  --text: #edf0f7;
+  --muted: #9ba7bb;
+  --subtle: #8592a8;
+  --border: #30394a;
+  --border-soft: #272f3d;
+  --accent: #9baaff;
+  --accent-strong: #8498ff;
+  --accent-soft: #282e4b;
+  --accent-text: #bac5ff;
+  --on-accent: #141a34;
+  --success: #85d8b4;
+  --success-bg: #192f29;
+  --warning: #efcc8b;
+  --warning-bg: #342d20;
+  --danger: #ffafb7;
+  --danger-bg: #3b252e;
+  --shadow: 0 8px 24px #00000016;
+  --popover-shadow: 0 20px 65px #00000060;
+  color-scheme: dark;
+  color: var(--text);
+  background: var(--app-bg);
 }
-
-* {
-  box-sizing: border-box;
+:root[data-theme='light'] {
+  --app-bg: #f4f6fa;
+  --sidebar-bg: #ffffff;
+  --surface: #ffffff;
+  --surface-raised: #f7f8fc;
+  --surface-hover: #edf0f8;
+  --field-bg: #ffffff;
+  --text: #202a3c;
+  --muted: #58657a;
+  --subtle: #647187;
+  --border: #d6dce7;
+  --border-soft: #e5e9f1;
+  --accent: #5366d7;
+  --accent-strong: #4355c8;
+  --accent-soft: #eef0ff;
+  --accent-text: #4155c2;
+  --on-accent: #ffffff;
+  --success: #237350;
+  --success-bg: #eaf7ef;
+  --warning: #815a16;
+  --warning-bg: #fff6e3;
+  --danger: #b52e45;
+  --danger-bg: #fff0f2;
+  --shadow: 0 3px 14px #23365a06;
+  --popover-shadow: 0 16px 60px #1c2b5024;
+  color-scheme: light;
 }
-
-html {
-  background: #0b1020;
-}
-
-body {
-  margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
-}
-
-button,
-input {
-  font: inherit;
-}
-
-button {
-  color: inherit;
-}
-
-button:focus-visible,
-input:focus-visible {
-  outline: 2px solid #67e8f9;
-  outline-offset: 2px;
-}
+* { box-sizing: border-box; }
+html { background: var(--app-bg); scroll-padding-top: 85px; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input, select, textarea { font: inherit; }
+button { color: inherit; }
+button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+::selection { background: var(--accent-soft); color: var(--accent-text); }
+* { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }

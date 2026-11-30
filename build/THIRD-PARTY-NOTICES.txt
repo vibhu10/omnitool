@@ -1,0 +1,15 @@
+OmniTool includes PDF.js for PDF rendering and separate FFmpeg and FFprobe
+executables for local video processing.
+
+PDF.js 5.5.207 is distributed under Apache License 2.0.
+Source and license: https://github.com/mozilla/pdf.js/tree/v5.5.207
+
+The FFmpeg and FFprobe binaries are distributed by ffmpeg-static and
+@derhuerst/ffprobe-static. Their build information and license files accompany
+the binaries in app.asar.unpacked/node_modules. Windows x64 uses FFmpeg 6.1.1
+Essentials from Gyan Doshi, licensed GPL-3.0-or-later. The source and build
+information are available from the upstream distributions below.
+
+Binary distribution: https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1
+Windows build source and configuration: https://www.gyan.dev/ffmpeg/builds/
+FFmpeg source release: https://ffmpeg.org/releases/ffmpeg-6.1.1.tar.xz

@@ -1,30 +1,29 @@
-# React + TypeScript + Vite
+﻿# OmniTool
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+OmniTool is a desktop workspace for screen recording, PDF editing, website inspection, notes, clipboard history, reminders, colors, and settings.
 
-Currently, two official plugins are available:
+## Run from source
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+Install Node.js 22.13 or later, then run:
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type aware lint rules:
-
-- Configure the top-level `parserOptions` property like this:
-
-```js
-export default {
-  // other rules...
-  parserOptions: {
-    ecmaVersion: 'latest',
-    sourceType: 'module',
-    project: ['./tsconfig.json', './tsconfig.node.json'],
-    tsconfigRootDir: __dirname,
-  },
-}
+```sh
+npm ci
+npm run build:app
+npx electron .
 ```
 
-- Replace `plugin:@typescript-eslint/recommended` to `plugin:@typescript-eslint/recommended-type-checked` or `plugin:@typescript-eslint/strict-type-checked`
-- Optionally add `plugin:@typescript-eslint/stylistic-type-checked`
-- Install [eslint-plugin-react](https://github.com/jsx-eslint/eslint-plugin-react) and add `plugin:react/recommended` & `plugin:react/jsx-runtime` to the `extends` list
+Use `npm run dev` for live development. Run `npm test` for unit checks and `npm run test:electron` for the desktop checks.
+
+## Package a release
+
+| Platform | Command | Output |
+| --- | --- | --- |
+| Windows | `npm run package:win` | x64 setup executable |
+| macOS | `npm run package:mac` | Native-architecture disk image and archive |
+| Linux | `npm run package:linux` | x64 AppImage and Debian package |
+
+Release files go in `release/<version>/`. The GitHub Actions release workflow runs packaging on each platform.
+
+On Windows, install into a dedicated app folder such as `D:\Apps\OmniTool`. Keep the Git checkout in its own folder.
+
+Use **Settings → Export backup** to save notes, reminders, colors, clipboard history, and preferences. Keep recordings and document exports in a separate backup.

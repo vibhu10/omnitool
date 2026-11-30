@@ -1,43 +1,53 @@
 // @see - https://www.electron.build/configuration/configuration
 {
-  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
-  "appId": "YourAppID",
-  "asar": true,
-  "productName": "YourAppName",
-  "directories": {
-    "output": "release/${version}"
+  $schema: 'https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json',
+  appId: 'com.omnitool.desktop',
+  asar: true,
+  asarUnpack: ['node_modules/ffmpeg-static/**', 'node_modules/@derhuerst/ffprobe-static/**'],
+  extraResources: [{ from: 'build/THIRD-PARTY-NOTICES.txt', to: 'THIRD-PARTY-NOTICES.txt' }],
+  productName: 'OmniTool',
+  directories: {
+    output: 'release/${version}',
+    buildResources: 'build',
   },
-  "files": [
-    "dist",
-    "dist-electron"
-  ],
-  "mac": {
-    "target": [
-      "dmg"
-    ],
-    "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
+  artifactName: '${productName}-${version}-${os}-${arch}.${ext}',
+  files: ['dist', 'dist-electron'],
+  mac: {
+    icon: 'build/icon.png',
+    category: 'public.app-category.productivity',
+    extendInfo: {
+      NSMicrophoneUsageDescription: 'OmniTool records microphone audio when you enable it.',
+      NSScreenCaptureUsageDescription: 'OmniTool records the screen or window you select.',
+    },
+    target: ['dmg', 'zip'],
+    artifactName: '${productName}-${version}-macOS-${arch}.${ext}',
   },
-  "win": {
-    "target": [
+  win: {
+    icon: 'build/icon.ico',
+    target: [
       {
-        "target": "nsis",
-        "arch": [
-          "x64"
-        ]
-      }
+        target: 'nsis',
+        arch: ['x64'],
+      },
     ],
-    "artifactName": "${productName}-Windows-${version}-Setup.${ext}"
+    artifactName: '${productName}-${version}-Windows-${arch}-Setup.${ext}',
   },
-  "nsis": {
-    "oneClick": false,
-    "perMachine": false,
-    "allowToChangeInstallationDirectory": true,
-    "deleteAppDataOnUninstall": false
+  nsis: {
+    include: 'build/installer.nsh',
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: true,
+    deleteAppDataOnUninstall: false,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    shortcutName: 'OmniTool',
   },
-  "linux": {
-    "target": [
-      "AppImage"
-    ],
-    "artifactName": "${productName}-Linux-${version}.${ext}"
-  }
+  linux: {
+    icon: 'build/icon.png',
+    target: ['AppImage', 'deb'],
+    category: 'Utility',
+    synopsis: 'Your everyday desktop workspace',
+    maintainer: 'OmniTool',
+    artifactName: '${productName}-${version}-Linux-${arch}.${ext}',
+  },
 }

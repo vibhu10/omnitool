@@ -1,24 +1,72 @@
 import { ipcRenderer, contextBridge } from 'electron'
+import type { ScreenRecorderApi } from '../src/features/screen-recorder/types/recording'
+import type { DocumentsApi, WorkspaceApi, WorkspaceData } from '../src/shared/types/desktop'
+import type { VideoEditorApi, VideoExportProgress } from '../src/shared/types/video-editor'
 
-// --------- Expose some API to the Renderer process ---------
-contextBridge.exposeInMainWorld('ipcRenderer', {
-  on(...args: Parameters<typeof ipcRenderer.on>) {
-    const [channel, listener] = args
-    return ipcRenderer.on(channel, (event, ...args) => listener(event, ...args))
-  },
-  off(...args: Parameters<typeof ipcRenderer.off>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.off(channel, ...omit)
-  },
-  send(...args: Parameters<typeof ipcRenderer.send>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.send(channel, ...omit)
-  },
-  invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.invoke(channel, ...omit)
-  },
+function subscribe(channel: string, callback: () => void) {
+  const listener = () => callback()
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.off(channel, listener)
+}
 
-  // You can expose other APTs you need here.
-  // ...
-})
+const screenRecorder: ScreenRecorderApi = {
+  listSources: (mode) => ipcRenderer.invoke('screenRecorder:listSources', mode),
+  getCapabilities: () => ipcRenderer.invoke('screenRecorder:getCapabilities'),
+  beginRecording: () => ipcRenderer.invoke('screenRecorder:beginRecording'),
+  appendRecording: (id, data) => ipcRenderer.invoke('screenRecorder:appendRecording', id, data),
+  finishRecording: (id, duration) =>
+    ipcRenderer.invoke('screenRecorder:finishRecording', id, duration),
+  cancelRecording: (id) => ipcRenderer.invoke('screenRecorder:cancelRecording', id),
+  getRecordings: () => ipcRenderer.invoke('screenRecorder:getRecordings'),
+  openFolder: () => ipcRenderer.invoke('screenRecorder:openFolder'),
+  openRecording: (name) => ipcRenderer.invoke('screenRecorder:openRecording', name),
+  deleteRecording: (name) => ipcRenderer.invoke('screenRecorder:deleteRecording', name),
+  renameRecording: (name, next) => ipcRenderer.invoke('screenRecorder:renameRecording', name, next),
+  onToggleShortcut: (callback) => subscribe('screenRecorder:toggleShortcut', callback),
+  onStopRequested: (callback) => subscribe('screenRecorder:stopRequested', callback),
+}
+const workspace: WorkspaceApi = {
+  getData: () => ipcRenderer.invoke('workspace:getData'),
+  onChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: WorkspaceData) => callback(data)
+    ipcRenderer.on('workspace:changed', listener)
+    return () => ipcRenderer.off('workspace:changed', listener)
+  },
+  saveNote: (note) => ipcRenderer.invoke('workspace:saveNote', note),
+  deleteNote: (id) => ipcRenderer.invoke('workspace:deleteNote', id),
+  copyText: (text) => ipcRenderer.invoke('workspace:copyText', text),
+  deleteClipboard: (id) => ipcRenderer.invoke('workspace:deleteClipboard', id),
+  clearClipboard: () => ipcRenderer.invoke('workspace:clearClipboard'),
+  saveReminder: (reminder) => ipcRenderer.invoke('workspace:saveReminder', reminder),
+  deleteReminder: (id) => ipcRenderer.invoke('workspace:deleteReminder', id),
+  saveColor: (color) => ipcRenderer.invoke('workspace:saveColor', color),
+  deleteColor: (id) => ipcRenderer.invoke('workspace:deleteColor', id),
+  updateSettings: (settings) => ipcRenderer.invoke('workspace:updateSettings', settings),
+  exportBackup: () => ipcRenderer.invoke('workspace:exportBackup'),
+  importBackup: () => ipcRenderer.invoke('workspace:importBackup'),
+  exportText: (name, text) => ipcRenderer.invoke('workspace:exportText', name, text),
+  openDataFolder: () => ipcRenderer.invoke('workspace:openDataFolder'),
+}
+const documents: DocumentsApi = {
+  readPdf: (id) => ipcRenderer.invoke('documents:readPdf', id),
+  getPdfFields: (id) => ipcRenderer.invoke('documents:getPdfFields', id),
+  saveEditedPdf: (request) => ipcRenderer.invoke('documents:saveEditedPdf', request),
+  choosePdfs: () => ipcRenderer.invoke('documents:choosePdfs'),
+  releasePdf: (id) => ipcRenderer.invoke('documents:releasePdf', id),
+  exportPdf: (request) => ipcRenderer.invoke('documents:exportPdf', request),
+  inspectWebsite: (url) => ipcRenderer.invoke('documents:inspectWebsite', url),
+}
+const videoEditor: VideoEditorApi = {
+  openRecording: (fileName) => ipcRenderer.invoke('videoEditor:openRecording', fileName),
+  importVideo: () => ipcRenderer.invoke('videoEditor:importVideo'),
+  release: (id) => ipcRenderer.invoke('videoEditor:release', id),
+  export: (request) => ipcRenderer.invoke('videoEditor:export', request),
+  cancelExport: (jobId) => ipcRenderer.invoke('videoEditor:cancelExport', jobId),
+  openExport: (id) => ipcRenderer.invoke('videoEditor:openExport', id),
+  onProgress: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: VideoExportProgress) => callback(progress)
+    ipcRenderer.on('videoEditor:progress', listener)
+    return () => ipcRenderer.off('videoEditor:progress', listener)
+  },
+}
+contextBridge.exposeInMainWorld('omniTool', { screenRecorder, workspace, documents, videoEditor })

@@ -24,3 +24,10 @@ release
 *.njsproj
 *.sln
 *.sw?
+
+.cache/
+/public/pdfjs/
+/public/omnitool-icon.png
+
+/test-results/
+/playwright-report/

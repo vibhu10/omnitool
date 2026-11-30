@@ -23,7 +23,7 @@ export const routes: RouteConfig[] = [
   {
     id: 'screen-recorder',
     label: 'Screen Recorder',
-    description: 'Capture, annotate, and export desktop recordings.',
+    description: 'Capture, trim, and create polished videos.',
     icon: 'SR',
     category: 'Capture',
     shortcut: 'R',
@@ -33,7 +33,7 @@ export const routes: RouteConfig[] = [
   {
     id: 'pdf-tools',
     label: 'PDF Tools',
-    description: 'Merge, compress, convert, and sign PDF files.',
+    description: 'Read, annotate, sign, and organize PDF documents.',
     icon: 'PDF',
     category: 'Documents',
     shortcut: 'P',
@@ -53,7 +53,7 @@ export const routes: RouteConfig[] = [
   {
     id: 'website-inspector',
     label: 'Website Inspector',
-    description: 'Audit URLs for metadata, links, assets, and quality signals.',
+    description: 'Explore website technologies, security, and performance.',
     icon: 'WI',
     category: 'Web',
     shortcut: 'W',
@@ -93,7 +93,7 @@ export const routes: RouteConfig[] = [
   {
     id: 'settings',
     label: 'Settings',
-    description: 'Manage app preferences, storage, and integrations.',
+    description: 'Manage preferences and local storage.',
     icon: 'ST',
     category: 'Control',
     shortcut: 'S',
