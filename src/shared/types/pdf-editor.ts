@@ -13,6 +13,7 @@ export interface PdfAnnotation {
   opacity: number
   rotation?: PdfRotation
   replacement?: boolean
+  replacementKey?: number
   text?: string
   fontSize?: number
   image?: string

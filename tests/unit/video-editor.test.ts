@@ -3,13 +3,26 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import { buildVideoFilters, validateVideoEdit } from '../../electron/features/video-editor/edit'
+import { timelineDuration, timelineOffsets, transitionDuration } from '../../src/features/video-editor/timeline'
 import type { VideoEditRequest, VideoSource } from '../../src/shared/types/video-editor'
+import { usesProVideoEffects } from '../../src/shared/types/video-editor'
 
 const source: VideoSource = { id: 'video-source', name: 'fixture.mp4', url: 'omni-video://source/video-source', duration: 6, width: 320, height: 180, hasAudio: true, size: 1 }
 const edit: VideoEditRequest = { jobId: 'video-job', sourceId: source.id, segments: [{ start: 0, end: 1 }, { start: 3, end: 5 }], overlays: [], rotation: 0, crop: { x: 0, y: 0, width: 100, height: 100 }, resolution: 'original', volume: 0.5, format: 'mp4' }
+const secondVideo: VideoSource = { ...source, id: 'second-video', name: 'square.mp4', width: 128, height: 128, hasAudio: false }
+const music: VideoSource = { ...source, id: 'music', name: 'music.wav', kind: 'audio', width: 0, height: 0 }
+const mixedEdit: VideoEditRequest = {
+  ...edit,
+  segments: [
+    { start: 0, end: 1.6, transition: { kind: 'crossfade', duration: 0.4 } },
+    { sourceId: secondVideo.id, start: 0, end: 1.4 },
+    { start: 3, end: 4, speed: 2, transition: { kind: 'wipe-left', duration: 1 } },
+  ],
+  frameRate: 30,
+  soundtracks: [{ id: 'track', sourceId: music.id, start: 0.2, end: 1.5, offset: 1.1, volume: 0.4, fadeIn: 0.1, fadeOut: 0.15 }],
+}
 
 test('video editing validates timeline, crop, text and identifiers before encoding', () => {
   assert.deepEqual(validateVideoEdit(edit, source), edit)
@@ -23,6 +36,8 @@ test('video editing validates timeline, crop, text and identifiers before encodi
     { ...edit, crop: { x: 90, y: 0, width: 20, height: 100 } },
     { ...edit, volume: 5 },
     { ...edit, rotation: 13 },
+    { ...edit, segments: [{ start: 0, end: 1, motion: { kind: 'pan-left', scale: 100 } }] },
+    { ...edit, segments: [{ start: 0, end: 1, look: { kind: 'wrong', strength: 1 } }] },
     { ...edit, overlays: [{ id: 'text', text: 'Hello', x: 50, y: 50, start: 0, end: 4, fontSize: 32, color: 'red', background: true }] },
   ]
   for (const request of bad) assert.throws(() => validateVideoEdit(request, source))
@@ -37,10 +52,33 @@ test('cut and muted exports include only selected ranges and omit an audio map',
   assert.doesNotMatch(output.filter, /atrim|joinedAudio|volume=/)
 })
 
+test('overlap and soundtrack validation share the reduced timeline duration', () => {
+  const known = [secondVideo, music]
+  const request = validateVideoEdit(mixedEdit, source, known)
+  assert.equal(transitionDuration(request.segments, 0), 0.4)
+  assert.equal(transitionDuration(request.segments, 2), 0)
+  assert.deepEqual(timelineOffsets(request.segments).map((time) => Number(time.toFixed(1))), [0, 1.2, 2.6])
+  assert.ok(Math.abs(timelineDuration(request.segments) - 3.1) < 0.001)
+  const mixed = buildVideoFilters(request, source, [], undefined, known)
+  assert.match(mixed.filter, /xfade=transition=fade:duration=0\.4:offset=1\.2/)
+  assert.match(mixed.filter, /acrossfade=d=0\.4/)
+  assert.match(mixed.filter, /\[2:a:0\]atrim=start=0\.2:end=1\.5/)
+  assert.match(mixed.filter, /adelay=52800S:all=1/)
+  assert.match(mixed.filter, /amix=inputs=2/)
+  const muted = buildVideoFilters({ ...request, volume: 0 }, source, [], undefined, known)
+  assert.equal(muted.audio, true)
+  assert.doesNotMatch(muted.filter, /\[0:a:0\]/)
+  const track = request.soundtracks![0]
+  assert.throws(() => validateVideoEdit({ ...request, soundtracks: [track, track] }, source, known), /unique/)
+  assert.throws(() => validateVideoEdit({ ...request, soundtracks: [{ ...track, sourceId: source.id }] }, source, known), /audio clip/)
+  assert.throws(() => validateVideoEdit({ ...request, segments: [{ sourceId: music.id, start: 0, end: 1 }] }, source, known), /timeline clip/)
+  assert.throws(() => validateVideoEdit({ ...request, segments: [{ start: 0, end: 1, transition: { kind: 'crossfade', duration: -1 } }] }, source, known), /transition duration/)
+})
+
 test('native video export cuts, combines, captions, crops and preserves audio', { timeout: 60_000 }, async (t) => {
-  const require = createRequire(import.meta.url)
-  const ffmpeg = require('ffmpeg-static') as string
-  const ffprobe = require('@derhuerst/ffprobe-static') as string
+  const suffix = process.platform === 'win32' ? '.exe' : ''
+  const ffmpeg = path.resolve('.cache/media/bin/ffmpeg' + suffix)
+  const ffprobe = path.resolve('.cache/media/bin/ffprobe' + suffix)
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "omnitool-video-edit-test-'s-"))
   t.after(async () => {
     if (path.dirname(directory) !== path.resolve(os.tmpdir())) throw new Error('Unexpected temporary directory')
@@ -82,4 +120,61 @@ test('native video export cuts, combines, captions, crops and preserves audio', 
   const imageMetadata = JSON.parse(await run(ffprobe, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', imageOutput])) as { format: { duration: string }; streams: { codec_type: string }[] }
   assert.ok(Math.abs(Number(imageMetadata.format.duration) - 3) < 0.2)
   assert.equal(imageMetadata.streams.some((stream) => stream.codec_type === 'audio'), false)
+
+  const square = path.join(directory, 'square.mp4')
+  const soundtrack = path.join(directory, 'tone.wav')
+  await run(ffmpeg, ['-hide_banner', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=128x128:r=24:d=2', '-an', '-c:v', 'libx264', square])
+  await run(ffmpeg, ['-hide_banner', '-y', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=2', soundtrack])
+  const inputs = [secondVideo, music]
+  const soundtrackRequest = validateVideoEdit({ ...mixedEdit, volume: 0 }, source, inputs)
+  const crossfade = buildVideoFilters(soundtrackRequest, source, [], undefined, inputs)
+  const mixedOutput = path.join(directory, 'transition.mp4')
+  await run(ffmpeg, ['-hide_banner', '-y', '-filter_complex_threads', '1', '-i', input, '-i', square, '-i', soundtrack, '-filter_complex', crossfade.filter, '-map', '[video]', '-map', '[audio]', '-c:v', 'libx264', '-c:a', 'aac', mixedOutput])
+  const mixedMetadata = JSON.parse(await run(ffprobe, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', mixedOutput])) as { format: { duration: string }; streams: { codec_type: string; width?: number; avg_frame_rate?: string }[] }
+  assert.ok(Math.abs(Number(mixedMetadata.format.duration) - 3.1) < 0.15)
+  assert.equal(mixedMetadata.streams.find((stream) => stream.codec_type === 'video')?.width, 320)
+  assert.equal(mixedMetadata.streams.find((stream) => stream.codec_type === 'video')?.avg_frame_rate, '30/1')
+  const pcm = path.join(directory, 'mixed.pcm')
+  await run(ffmpeg, ['-hide_banner', '-y', '-i', mixedOutput, '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 's16le', pcm])
+  const outputAudio = await fs.readFile(pcm)
+  const peak = (start: number, end: number) => {
+    let maximum = 0
+    for (let i = Math.floor(start * 48000) * 2; i < Math.floor(end * 48000) * 2; i += 2)
+      maximum = Math.max(maximum, Math.abs(outputAudio.readInt16LE(i)))
+    return maximum
+  }
+  assert.ok(peak(0.2, 0.8) < 10, 'Expected silence before the offset. Peak was ' + peak(0.2, 0.8))
+  assert.ok(peak(1.3, 1.6) > 100, 'The backing track contains audible samples after its offset')
+
+  const sequence = validateVideoEdit({
+    ...mixedEdit,
+    segments: [
+      { ...mixedEdit.segments[0], transition: { kind: 'dip-black', duration: 0.3 } },
+      { ...mixedEdit.segments[1], transition: { kind: 'wipe-left', duration: 0.25 } },
+      mixedEdit.segments[2],
+    ],
+  }, source, inputs)
+  const withClipAudio = buildVideoFilters(sequence, source, [], undefined, inputs)
+  await run(ffmpeg, ['-hide_banner', '-y', '-filter_complex_threads', '1', '-i', input, '-i', square, '-i', soundtrack, '-filter_complex', withClipAudio.filter, '-map', '[video]', '-map', '[audio]', '-c:v', 'libx264', '-c:a', 'aac', mixedOutput])
+  const composedDuration = Number(await run(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', mixedOutput]))
+  assert.ok(Math.abs(composedDuration - withClipAudio.duration) < 0.15)
+
+  const creative = validateVideoEdit({
+    ...edit, volume: 0, segments: [
+      { start: 0, end: 1.5, motion: { kind: 'zoom-in', scale: 1.4 }, look: { kind: 'mono', strength: 1 },
+        transition: { kind: 'iris-open', duration: 0.25 } },
+      { sourceId: secondVideo.id, start: 0, end: 1.5, motion: { kind: 'ken-burns', scale: 1.2, duration: 1 } },
+    ],
+  }, source, [secondVideo])
+  assert.equal(usesProVideoEffects(captioned), false)
+  assert.equal(usesProVideoEffects(creative), true)
+  const creativeOutput = path.join(directory, 'motion.mp4')
+  const animated = buildVideoFilters(creative, source, [], undefined, [secondVideo])
+  assert.match(animated.filter, /zoompan=/)
+  assert.match(animated.filter, /saturation=0/)
+  assert.match(animated.filter, /xfade=transition=circleopen/)
+  await run(ffmpeg, ['-hide_banner', '-y', '-filter_complex_threads', '1', '-i', input, '-i', square,
+    '-filter_complex', animated.filter, '-map', '[video]', '-c:v', 'libx264', creativeOutput])
+  const length = Number(await run(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', creativeOutput]))
+  assert.ok(Math.abs(length - 2.75) < 0.15)
 })

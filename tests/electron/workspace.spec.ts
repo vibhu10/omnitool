@@ -37,7 +37,10 @@ test('desktop tools open and save PDFs, inspect a site, and persist workspace da
     try {
       const page = await app.firstWindow()
       const navigation = page.getByRole('navigation', { name: 'Primary tools' })
-      const open = (name: string) => navigation.getByRole('button', { name }).click()
+      const open = async (name: string) => {
+        await page.getByRole('button', { name: 'All tools', exact: true }).click()
+        await navigation.getByRole('button', { name }).click()
+      }
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
       await app.evaluate(({ dialog }, paths) => {
@@ -47,6 +50,10 @@ test('desktop tools open and save PDFs, inspect a site, and persist workspace da
 
       await open('PDF Tools')
       await page.getByRole('button', { name: 'Open a PDF', exact: true }).click()
+      await page.getByRole('button', { name: 'Edit text: Original PDF', exact: true }).click()
+      await page.getByRole('textbox', { name: 'PDF replacement text' }).fill('Revised PDF')
+      await page.getByRole('textbox', { name: 'PDF replacement text' }).press('Enter')
+      await expect(page.getByRole('button', { name: 'Edit text: Revised PDF', exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'Add text', exact: true }).click()
       await page.getByRole('img', { name: 'PDF page editor' }).click({ position: { x: 30, y: 85 } })
       await page.getByRole('textbox', { name: 'PDF text content' }).fill('Added by OmniTool')
@@ -56,6 +63,12 @@ test('desktop tools open and save PDFs, inspect a site, and persist workspace da
       expect(exported.getPageCount()).toBe(1)
       expect(exported.getPage(0).node.Resources()?.lookup(PDFName.of('XObject'))).toBeDefined()
       expect(await readFile(fixture)).toEqual(original)
+      await page.getByRole('button', { name: 'Library', exact: true }).click()
+      const shelf = page.getByRole('button', { name: 'Open source.pdf', exact: true })
+      await expect(shelf.locator('img')).toBeVisible()
+      await page.screenshot({ path: testInfo.outputPath('pdf-library.png'), animations: 'disabled' })
+      await shelf.click()
+      await expect(page.getByRole('button', { name: 'Edit text: Revised PDF', exact: true })).toBeVisible()
 
       await open('Website Inspector')
       await page.getByRole('textbox', { name: 'Website URL' }).fill(`http://127.0.0.1:${address.port}/`)

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { billingKeyPattern } from '../../../src/shared/types/billing'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
@@ -20,6 +21,8 @@ export const defaultSettings: AppSettings = {
 }
 export const maxBackupBytes = 50 * 1024 * 1024
 const toolIds: ToolId[] = [
+  'video-studio',
+  'file-studio',
   'screen-recorder',
   'pdf-tools',
   'color-picker',
@@ -283,7 +286,7 @@ export class WorkspaceStore {
 
   captureClipboard(text: string) {
     return this.mutate((data) => {
-      if (!data.settings.clipboardTracking || !text.trim() || text.length > 100_000) return
+      if (!data.settings.clipboardTracking || !text.trim() || text.length > 100_000 || billingKeyPattern.test(text.trim())) return
       data.clipboard = [
         { id: randomUUID(), text, createdAt: new Date().toISOString() },
         ...data.clipboard.filter((entry) => entry.text !== text),

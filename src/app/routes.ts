@@ -1,12 +1,15 @@
-import type { ComponentType } from 'react'
+import { lazy, type ComponentType } from 'react'
 import { ClipboardPage } from '../features/clipboard/ClipboardPage'
 import { ColorPickerPage } from '../features/color-picker/ColorPickerPage'
 import { NotesPage } from '../features/notes/NotesPage'
-import { PdfToolsPage } from '../features/pdf-tools/PdfToolsPage'
 import { RemindersPage } from '../features/reminders/RemindersPage'
 import { ScreenRecorderPage } from '../features/screen-recorder/ScreenRecorderPage'
 import { SettingsPage } from '../features/settings/SettingsPage'
 import { WebsiteInspectorPage } from '../features/website-inspector/WebsiteInspectorPage'
+
+const PdfToolsPage = lazy(() => import('../features/pdf-tools/PdfToolsPage').then((module) => ({ default: module.PdfToolsPage })))
+const FileStudioPage = lazy(() => import('../features/file-studio/FileStudioPage').then((module) => ({ default: module.FileStudioPage })))
+const VideoStudioPage = lazy(() => import('../features/video-editor/VideoStudioPage').then((module) => ({ default: module.VideoStudioPage })))
 
 export type RouteConfig = {
   id: string
@@ -99,5 +102,25 @@ export const routes: RouteConfig[] = [
     shortcut: 'S',
     accent: '#94a3b8',
     component: SettingsPage,
+  },
+  {
+    id: 'file-studio',
+    label: 'File Studio',
+    description: 'Edit images, convert PDFs and pictures, and compress files into ZIP archives.',
+    icon: 'FS',
+    category: 'Files',
+    shortcut: 'F',
+    accent: '#8b8cff',
+    component: FileStudioPage,
+  },
+  {
+    id: 'video-studio',
+    label: 'Video Studio',
+    description: 'Cut, arrange, and export video projects with a timeline.',
+    icon: 'VS',
+    category: 'Video',
+    shortcut: 'V',
+    accent: '#e58edf',
+    component: VideoStudioPage,
   },
 ]

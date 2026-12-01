@@ -8,7 +8,11 @@ import { registerRecorder } from './features/screen-recorder/ipc'
 import { WorkspaceStore } from './features/workspace/WorkspaceStore'
 import { registerWorkspace } from './features/workspace/ipc'
 import { registerDocuments } from './features/documents/ipc'
+import { PdfLibrary, pdfPathsFromArguments } from './features/documents/PdfLibrary'
 import { registerVideoEditor } from './features/video-editor/ipc'
+import { registerBilling } from './features/billing/ipc'
+import { registerDesktopTools } from './features/desktop-tools/ipc'
+import { registerFileStudio } from './features/file-studio/ipc'
 
 const { app, BrowserWindow, Notification, globalShortcut } = electron
 electron.protocol.registerSchemesAsPrivileged([
@@ -38,7 +42,18 @@ let recordingStore: RecordingStore
 let workspaceStore: WorkspaceStore
 let disposeWorkspace: (() => void) | undefined
 let disposeVideoEditor: (() => void) | undefined
-let resetDocumentSelections: (() => void) | undefined
+let cancelDesktopColorPick: (() => void) | undefined
+let openExternalPdfs: ((files: string[]) => Promise<void>) | undefined
+const pendingPdfs: string[] = pdfPathsFromArguments(process.argv.slice(app.isPackaged ? 1 : 2), process.cwd())
+function queueExternalPdfs(files: string[]) {
+  if (!files.length) return
+  if (openExternalPdfs) void openExternalPdfs(files)
+  else pendingPdfs.push(...files)
+}
+app.on('open-file', (event, file) => {
+  event.preventDefault()
+  queueExternalPdfs(pdfPathsFromArguments([file], process.cwd()))
+})
 const productionUrl = pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href
 
 function isAppUrl(value: string) {
@@ -85,9 +100,9 @@ function createWindow() {
     },
   })
   win = current
-  current.webContents.on('did-start-loading', () => resetDocumentSelections?.())
   current.webContents.on('render-process-gone', () => {
     void recordingStore.interrupt()
+    cancelDesktopColorPick?.()
   })
   current.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   current.webContents.on('will-navigate', (event, url) => {
@@ -128,7 +143,10 @@ function createWindow() {
     }
   })
   current.on('closed', () => {
-    if (win === current) win = null
+    if (win === current) {
+      win = null
+      cancelDesktopColorPick?.()
+    }
   })
   if (VITE_DEV_SERVER_URL) void current.loadURL(VITE_DEV_SERVER_URL)
   else void current.loadFile(path.join(RENDERER_DIST, 'index.html'))
@@ -140,7 +158,9 @@ app.on('window-all-closed', () => {
 app.on('activate', () => {
   if (!win && recordingStore) createWindow()
 })
-app.on('second-instance', () => {
+app.on('second-instance', (_event, args, cwd) => {
+  if (!win && recordingStore) createWindow()
+  queueExternalPdfs(pdfPathsFromArguments(args.slice(app.isPackaged ? 1 : 2), cwd))
   win?.restore()
   win?.show()
   win?.focus()
@@ -149,6 +169,7 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   disposeWorkspace?.()
   disposeVideoEditor?.()
+  cancelDesktopColorPick?.()
 })
 
 app
@@ -168,9 +189,28 @@ app
     const register = createIpcRegistrar(() => win, isAppUrl)
     registerRecorder(register, recordingStore, notify)
     disposeWorkspace = registerWorkspace(register, workspaceStore, () => win, notify)
-    resetDocumentSelections = registerDocuments(register, () => win)
-    disposeVideoEditor = registerVideoEditor(register, () => win, recordingStore)
+    const pdfLibrary = new PdfLibrary(dataDirectory)
+    await pdfLibrary.load()
+    openExternalPdfs = registerDocuments(register, () => win, pdfLibrary)
+    queueExternalPdfs(pendingPdfs.splice(0))
+    const requirePro = registerBilling(register, dataDirectory, import.meta.env.VITE_OMNITOOL_BILLING_ORIGIN)
+    disposeVideoEditor = registerVideoEditor(register, () => win, recordingStore, requirePro)
+    const desktopTools = registerDesktopTools(register, () => win)
+    cancelDesktopColorPick = desktopTools.cancel
+    registerFileStudio(register)
     createWindow()
+    globalShortcut.register('CommandOrControl+Shift+C', () => { void desktopTools.pickGlobalColor() })
+    globalShortcut.register('CommandOrControl+Shift+Space', () => {
+      if (!win) createWindow()
+      const window = win
+      if (!window) return
+      if (window.isMinimized()) window.restore()
+      window.show()
+      window.focus()
+      const send = () => { if (!window.isDestroyed()) window.webContents.send('tools:openSearch') }
+      if (window.webContents.isLoadingMainFrame()) window.webContents.once('did-finish-load', send)
+      else send()
+    })
     let lastToggle = 0
     globalShortcut.register('CommandOrControl+Shift+R', () => {
       if (Date.now() - lastToggle < 600) return

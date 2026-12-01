@@ -1,6 +1,8 @@
 import type { PdfEditorExportRequest, PdfFormField } from './pdf-editor'
 
 export type ToolId =
+  | 'video-studio'
+  | 'file-studio'
   | 'screen-recorder'
   | 'pdf-tools'
   | 'color-picker'
@@ -60,6 +62,23 @@ export interface PdfFile {
   size: number
   pageCount: number
 }
+export interface LibraryPdf extends PdfFile {
+  lastOpened: string
+  modifiedAt: number
+}
+export interface ExternalPdfSelection {
+  files: PdfFile[]
+  error?: string
+}
+export interface DesktopToolsApi {
+  colorPickerGesture: 'right-hold' | 'click'
+  pickColor(): Promise<string | null>
+  cancelColorPick(): Promise<void>
+  onColorPicked(callback: (hex: string) => void): () => void
+  onOpenToolSearch(callback: () => void): () => void
+  saveFile(name: string, bytes: ArrayBuffer): Promise<boolean>
+  convertMedia(input: ArrayBuffer, inputName: string, options: import('./file-studio').MediaConversionOptions): Promise<import('./file-studio').MediaConversionResult>
+}
 export interface PdfExportRequest {
   operation: 'merge' | 'extract' | 'rotate'
   fileIds: string[]
@@ -94,6 +113,12 @@ export interface WorkspaceApi {
   openDataFolder(): Promise<void>
 }
 export interface DocumentsApi {
+  getLibrary(): Promise<LibraryPdf[]>
+  reopenPdf(id: string): Promise<PdfFile>
+  forgetPdf(id: string): Promise<void>
+  readLibraryPdf(id: string): Promise<ArrayBuffer>
+  takeExternalPdfs(): Promise<ExternalPdfSelection>
+  onExternalPdfs(callback: () => void): () => void
   readPdf(id: string): Promise<ArrayBuffer>
   getPdfFields(id: string): Promise<PdfFormField[]>
   saveEditedPdf(request: PdfEditorExportRequest): Promise<string | null>

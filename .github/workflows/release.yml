@@ -21,15 +21,19 @@ jobs:
           - os: macos-15-intel
             command: npm run package:mac
             artifact: macos-x64
+            media: MACOS_X64
           - os: macos-15
             command: npm run package:mac
             artifact: macos-arm64
+            media: MACOS_ARM64
           - os: ubuntu-latest
             command: npm run package:linux
             artifact: linux-x64
+            media: LINUX_X64
     runs-on: ${{ matrix.os }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      VITE_OMNITOOL_BILLING_ORIGIN: ${{ vars.OMNITOOL_BILLING_ORIGIN }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -37,6 +41,24 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Prepare native media archive
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          MEDIA_URL: ${{ vars[format('FFMPEG_{0}_URL', matrix.media)] }}
+          MEDIA_SHA256: ${{ vars[format('FFMPEG_{0}_SHA256', matrix.media)] }}
+        run: |
+          set -euo pipefail
+          [[ "$MEDIA_URL" == https://* && "$MEDIA_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          archive="$RUNNER_TEMP/omnitool-media.tar.gz"
+          binaries="$RUNNER_TEMP/omnitool-media"
+          mkdir -p "$binaries"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 "$MEDIA_URL" -o "$archive"
+          echo "$MEDIA_SHA256  $archive" | shasum -a 256 --check
+          tar -xzf "$archive" -C "$binaries" ffmpeg ffprobe LICENSE
+          echo "OMNITOOL_MEDIA_BIN_DIR=$binaries" >> "$GITHUB_ENV"
+      - run: npm run prepare:media
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test

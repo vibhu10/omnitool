@@ -1,17 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { colord } from 'colord'
-import { Copy, Download, Pipette, Plus, Trash2 } from 'lucide-react'
+import { Copy, Download, Mouse, Pipette, Plus, Trash2, X } from 'lucide-react'
 import { useWorkspace } from '../../app/workspace-context'
 import { desktop, messageOf } from '../../shared/services/desktop'
 import { ErrorNotice, IconButton, ToolHeader } from '../../shared/components/ToolUi'
+import { setDesktopColor, useDesktopColor } from './desktop-color'
 
 export function ColorPickerPage() {
   const { data, run } = useWorkspace()
-  const [input, setInput] = useState('#38BDF8')
+  const pickedColor = useDesktopColor()
+  const [input, setInput] = useState(pickedColor)
+  useEffect(() => { setInput(pickedColor) }, [pickedColor])
   const [name, setName] = useState('')
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState<string>()
   const [copied, setCopied] = useState<string>()
+  const windowsPicker = window.omniTool?.tools.colorPickerGesture === 'right-hold'
   const color = colord(input)
   const valid = color.isValid()
   const hex = valid ? color.toHex().toUpperCase() : '#000000'
@@ -21,15 +25,21 @@ export function ColorPickerPage() {
     ['HSL', color.toHslString()],
   ]
   const pick = async () => {
-    if (!window.EyeDropper) {
+    if (!window.omniTool?.tools && !window.EyeDropper) {
       setError('Screen color sampling is unavailable on this system.')
       return
     }
     setPicking(true)
     setError(undefined)
     try {
-      const result = await new window.EyeDropper().open()
-      setInput(result.sRGBHex.toUpperCase())
+      const result = window.omniTool?.tools
+        ? await desktop().tools.pickColor()
+        : (await new window.EyeDropper!().open()).sRGBHex
+      if (result) {
+        setDesktopColor(result)
+        setInput(result.toUpperCase())
+        setCopied(undefined)
+      }
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError'))
         setError(messageOf(error))
@@ -40,15 +50,29 @@ export function ColorPickerPage() {
   return (
     <section className="tool-page">
       <ToolHeader title="Color Picker" detail={`${data?.colors.length ?? 0} saved colors`}>
-        <button
+        {picking && window.omniTool ? <button
+          type="button"
+          className="utility-button"
+          onClick={() => void desktop().tools.cancelColorPick().catch((failure: unknown) => setError(messageOf(failure)))}
+        ><X size={17} />Cancel picking</button> : <button
           className="utility-button primary"
-          disabled={picking || !window.EyeDropper}
+          disabled={picking || (!window.omniTool?.tools && !window.EyeDropper)}
           onClick={() => void pick()}
         >
           <Pipette size={17} />
           {picking ? 'Sampling...' : 'Pick from screen'}
-        </button>
+        </button>}
       </ToolHeader>
+      <div className="color-picker-guide">
+        <Mouse size={20} aria-hidden="true" />
+        <div>
+          <strong>{windowsPicker ? 'Hold right-click to pick a color' : 'Click a pixel to pick a color'}</strong>
+          <p>{windowsPicker
+            ? 'OmniTool minimizes while you use your desktop. Hold the right mouse button over the pixel for about half a second.'
+            : 'Choose a pixel from the screen picker. Press Esc to cancel.'}</p>
+          <p className="helper-text">Use Ctrl / ⌘ + Shift + C from any app to start or cancel a pick.</p>
+        </div>
+      </div>
       <ErrorNotice message={error} onDismiss={() => setError(undefined)} />
       <div className="color-workspace">
         <div

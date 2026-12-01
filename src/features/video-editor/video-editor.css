@@ -13,6 +13,11 @@
 .video-frame { position: relative; width: 100%; max-height: 440px; overflow: hidden; background: #000; border-radius: 6px; container-type: inline-size; }
 .video-rotation { position: absolute; left: 50%; top: 50%; }
 .video-rotation video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.video-transition-preview { position: absolute; inset: 0; pointer-events: none; }
+.video-project-notice { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--accent-text); }
+.video-soundtracks { display: grid; gap: 10px; border-top: 1px solid var(--border-soft); margin-top: 5px; padding-top: 14px; }
+.video-soundtracks-head { display: flex; align-items: center; gap: 8px; color: var(--accent-text); }
+.video-soundtracks-head h4 { margin: 0; font-size: 13px; }
 .video-crop-guide { position: absolute; border: 2px dashed #a9b6ff; pointer-events: none; box-shadow: 0 0 0 2000px #0008; }
 .video-crop-guide span { position: absolute; left: 5px; top: 5px; background: #111b38dd; padding: 4px 8px; color: white; font-size: 10px; white-space: nowrap; }
 .video-text-preview { position: absolute; max-width: 95%; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid transparent; background: transparent; padding: 6px 10px; font-family: Arial, sans-serif; line-height: 1.2; cursor: pointer; text-align: center; }
@@ -25,14 +30,10 @@
 .video-output-badge { padding: 7px 9px; background: var(--surface-raised); border: 1px solid var(--border-soft); border-radius: 6px; font: 10px ui-monospace, monospace; white-space: nowrap; }
 .video-timeline-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .video-timeline-heading h3 { margin: 5px 0 0; font-size: 16px; letter-spacing: -.3px; }
-.video-timeline { display: flex; align-items: stretch; gap: 5px; min-height: 91px; padding: 6px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--field-bg); overflow-x: auto; }
-.video-timeline > button { min-width: 80px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid color-mix(in srgb, var(--accent), transparent 75%); border-radius: 5px; background: var(--accent-soft); color: var(--accent-text); text-align: left; cursor: pointer; }
-.video-timeline > button[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.video-timeline button span { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; }
-.video-timeline small { font: 10px ui-monospace, monospace; opacity: .8; }
 .video-helper { color: var(--muted); font-size: 11px; line-height: 1.8; }
 .video-inspector { background: var(--surface); border-left: 1px solid var(--border-soft); overflow-y: auto; min-width: 0; }
-.video-tool-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 13px 10px; border-bottom: 1px solid var(--border-soft); position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.video-tool-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.video-export-pro { padding: 4px 7px; border: 1px solid var(--border-soft); border-radius: 6px; font-size: 11px; color: var(--accent-text); }
 .video-image-preview { position: absolute; padding: 0; border: 1px solid transparent; background: transparent; cursor: pointer; }
 .video-image-preview img { width: 100%; display: block; }
 .video-image-preview:hover { border-color: #b4c1ff; }
@@ -61,6 +62,28 @@
 .video-export-complete { display: flex; align-items: center; gap: 12px; padding: 18px; margin-top: 18px; border: 1px solid var(--success); border-radius: 10px; background: var(--success-bg); color: var(--success); font-size: 12px; }
 .video-export-complete div { min-width: 0; flex: 1; }
 .video-export-complete p { overflow-wrap: anywhere; margin: 5px 0 0; font-size: 11px; }
+.video-editor-inline { border: 1px solid var(--border); background: var(--app-bg); border-radius: 16px; overflow: hidden; min-width: 0; }
+.video-editor-inline .video-editor-body { min-height: 620px; height: min(790px, calc(100vh - 163px)); }
+.video-editor-inline .video-editor-header { min-height: 81px; }
+.video-studio-project { border: 1px solid var(--border); border-radius: 16px; overflow: hidden; background: var(--surface); }
+.video-studio-landing { display: grid; justify-items: start; gap: 12px; padding: clamp(24px, 5vw, 60px); background: radial-gradient(ellipse at 100% 0, var(--accent-soft), transparent 57%), var(--surface); }
+.video-studio-landing h2 { margin: 0; font-size: clamp(26px, 4vw, 43px); letter-spacing: -.04em; }
+.video-studio-landing p { margin: 0 0 8px; color: var(--muted); line-height: 1.6; }
+.video-studio-recordings { border-top: 1px solid var(--border-soft); padding: 16px clamp(24px, 5vw, 60px) 28px; }
+.video-track-workspace { padding: 14px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface); }
+.video-timeline-heading h3 { margin: 0; }
+.video-media-heading { margin-top: 19px; }
+.video-media-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; }
+.video-media-item { display: flex; gap: 9px; align-items: center; padding: 9px 10px; min-width: 0; text-align: left; color: var(--text); border: 1px solid var(--border-soft); border-radius: 8px; background: var(--field-bg); cursor: pointer; }
+.video-media-item:not(:disabled):hover { border-color: var(--accent); }
+.video-media-item > span { min-width: 0; display: grid; flex: 1; gap: 4px; }
+.video-media-item strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.video-media-item small { color: var(--muted); font-size: 10px; }
+.video-media-item > svg { color: var(--accent-text); flex-shrink: 0; }
+.video-clip-actions { gap: 6px; }
+.video-editor-dialog .video-playback, .video-editor-inline .video-playback { margin-bottom: 16px; }
+.video-frame { min-width: 0; }
+@media (max-width: 720px) { .video-editor-inline .video-editor-body { height: auto; min-height: 0; } }
 .video-editor-main > .error-notice { margin-top: 16px; overflow-wrap: anywhere; }
 @keyframes video-spin { to { transform: rotate(360deg); } }
 @media (max-width: 1050px) { .video-editor-dialog { width: calc(100vw - 20px); height: calc(100vh - 20px); } .video-editor-body { grid-template-columns: minmax(0, 1fr) 260px; } .video-editor-main { padding: 17px; } .video-editor-heading p { max-width: 230px; } .video-output-badge { display: none; } }

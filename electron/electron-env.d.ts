@@ -8,10 +8,12 @@ declare namespace NodeJS {
 }
 interface Window {
   omniTool?: {
+    billing: import('../src/shared/types/billing').BillingApi
     videoEditor: import('../src/shared/types/video-editor').VideoEditorApi
     screenRecorder: import('../src/features/screen-recorder/types/recording').ScreenRecorderApi
     workspace: import('../src/shared/types/desktop').WorkspaceApi
     documents: import('../src/shared/types/desktop').DocumentsApi
+    tools: import('../src/shared/types/desktop').DesktopToolsApi
   }
   EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> }
 }

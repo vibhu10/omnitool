@@ -1,0 +1,29 @@
+﻿:root { color-scheme: dark; font: 14px 'Segoe UI', system-ui, sans-serif; background: #101320; color: #f3f2fc; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 232px; padding: 16px; }
+header, .section-heading, .values, li { display: flex; align-items: center; gap: 8px; }
+header { border-bottom: 1px solid #292e46; gap: 9px; padding-bottom: 13px; }
+h1, h2 { margin: 0; }
+h1 { line-height: 1.2; font-size: 17px; letter-spacing: -.04em; }
+h1 small { display: block; color: #aeb8d5; font-weight: 500; letter-spacing: 0; font-size: 10px; margin-top: 2px; }
+h2 { font-size: 14px; }
+main, section { display: grid; gap: 8px; }
+main { gap: 18px; padding-top: 14px; }
+#swatch { min-height: 104px; display: grid; place-items: center; border-radius: 12px; border: 1px solid #ffffff44; font-family: ui-monospace, monospace; font-size: 23px; font-weight: 700; }
+button, input { font: inherit; color: inherit; min-height: 33px; padding: 6px 9px; border-radius: 7px; border: 1px solid #343950; background: #1c2135; }
+button { font-size: 11px; font-weight: 650; cursor: pointer; }
+button:hover { border-color: #a6a1ff; }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid #a6a1ff; outline-offset: 2px; }
+.primary { background: #a6a1ff; color: #15122a; font-size: 13px; border-color: #a6a1ff; }
+label { display: grid; gap: 4px; font-size: 11px; color: #aeb8d5; }
+label input { width: 100%; min-width: 0; font-family: ui-monospace, monospace; }
+.values { flex-wrap: wrap; }
+.values button { flex: 1; white-space: nowrap; }
+.section-heading { justify-content: space-between; }
+#status, #empty { margin: 0; font-size: 11px; color: #aeb8d5; line-height: 1.4; }
+#status:empty { display: none; }
+#palette { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.palette-select { display: flex; align-items: center; gap: 9px; flex: 1; font-family: ui-monospace, monospace; }
+.palette-select > span:first-child { width: 16px; height: 16px; border: 1px solid #ffffff55; border-radius: 4px; }
+.remove { font-size: 17px; min-width: 33px; }

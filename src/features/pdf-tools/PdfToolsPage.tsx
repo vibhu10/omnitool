@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { GlobalWorkerOptions, getDocument, Util, type PDFDocumentProxy } from 'pdfjs-dist'
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Circle, Copy, Download, FilePlus2, FileText, Highlighter, ImagePlus, LoaderCircle, Minus, MousePointer2, PenTool, Plus, Redo2, RotateCw, Signature, Square, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
-import { useWorkspace } from '../../app/workspace-context'
+import { Util, type PDFDocumentProxy } from 'pdfjs-dist'
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Circle, Copy, Download, FilePlus2, FileText, Highlighter, ImagePlus, LoaderCircle, Minus, MousePointer2, PenTool, Redo2, RotateCw, Signature, Square, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { desktop, messageOf } from '../../shared/services/desktop'
 import { ConfirmDialog, ErrorNotice, IconButton, ToolHeader } from '../../shared/components/ToolUi'
 import type { PdfAnnotation, PdfEditorPage, PdfEditorTool, PdfFormField, PdfRotation } from '../../shared/types/pdf-editor'
 import { PdfService } from './services/PdfService'
+import { openPdf } from './services/pdf-renderer'
+import type { LibraryPdf } from '../../shared/types/desktop'
+import { PdfLibraryShelf } from './components/PdfLibraryShelf'
+import { PdfTextTargets, type TextFragment } from './components/PdfTextTargets'
 import { PdfOperations } from './PdfOperations'
+import { PdfSizePanel } from '../file-studio/PdfSizePanel'
 import { AnnotationShape, PdfPageCanvas, PdfPageSurface } from './components/PdfPageSurface'
 import { SignaturePad } from './components/SignaturePad'
 import { displayedSize, renderAnnotationLayer, renderReplacedPage, rotateEditorPage } from './utils/editor'
 import './pdf-editor.css'
 
-GlobalWorkerOptions.workerSrc = pdfWorker
 type Snapshot = { pages: PdfEditorPage[]; formValues: Record<string, string | boolean | string[]> }
 type History = { present: Snapshot; past: Snapshot[]; future: Snapshot[]; dirty: boolean }
 const drafts = new Map<string, History>()
@@ -23,8 +25,6 @@ const tools: Array<{ id: PdfEditorTool; label: string; icon: typeof Type }> = [
   { id: 'rectangle', label: 'Rectangle', icon: Square }, { id: 'ellipse', label: 'Ellipse', icon: Circle }, { id: 'line', label: 'Line', icon: Minus },
 ]
 const empty: History = { present: { pages: [], formValues: {} }, past: [], future: [], dirty: false }
-type TextFragment = { text: string; x: number; y: number; width: number; height: number; fontSize: number; rotation: PdfRotation }
-
 function Thumbnail({ document, page, index, active, onSelect }: { document: PDFDocumentProxy | null; page: PdfEditorPage; index: number; active: boolean; onSelect(): void }) {
   const ref = useRef<HTMLButtonElement>(null)
   const [visible, setVisible] = useState(false)
@@ -43,15 +43,18 @@ function Thumbnail({ document, page, index, active, onSelect }: { document: PDFD
 }
 
 export function PdfToolsPage() {
-  const { run } = useWorkspace()
   const files = useSyncExternalStore(PdfService.subscribe, PdfService.getSnapshot)
-  const [mode, setMode] = useState<'editor' | 'organize'>('editor')
-  const [fileId, setFileId] = useState('')
+  const external = useSyncExternalStore(PdfService.subscribe, PdfService.getRequest)
+  const [mode, setMode] = useState<'library' | 'editor' | 'organize' | 'size'>(external ? 'editor' : 'library')
+  const [library, setLibrary] = useState<LibraryPdf[]>([])
+  const [fileId, setFileId] = useState(external?.fileId ?? '')
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [fields, setFields] = useState<PdfFormField[]>([])
   const [history, setHistory] = useState<History>(empty)
   const [pageIndex, setPageIndex] = useState(0)
   const [zoom, setZoom] = useState(0.85)
+  const [readingView, setReadingView] = useState(false)
+  const scrollArea = useRef<HTMLDivElement>(null)
   const [tool, setTool] = useState<PdfEditorTool>('select')
   const [color, setColor] = useState('#172033')
   const [selectedId, setSelectedId] = useState<string>()
@@ -62,18 +65,23 @@ export function PdfToolsPage() {
   const [signature, setSignature] = useState(false)
   const [deletingPage, setDeletingPage] = useState(false)
   const [flattenForms, setFlattenForms] = useState(false)
-  const [textEditing, setTextEditing] = useState(false)
+  const [textEditing, setTextEditing] = useState(true)
   const [textFragments, setTextFragments] = useState<TextFragment[]>([])
-  const [textSearch, setTextSearch] = useState('')
-  const [replacementFragment, setReplacementFragment] = useState<TextFragment>()
-  const [replacementText, setReplacementText] = useState('')
-  const [acceptFlattening, setAcceptFlattening] = useState(false)
   const imageInput = useRef<HTMLInputElement>(null)
   const historyRef = useRef(history)
   historyRef.current = history
   const currentFile = files.find((file) => file.id === fileId) ?? files[0]
   const page = history.present.pages[Math.min(pageIndex, history.present.pages.length - 1)]
   const selected = page?.annotations.find((item) => item.id === selectedId)
+  const refreshLibrary = useCallback(async () => {
+    if (window.omniTool) setLibrary(await desktop().documents.getLibrary())
+  }, [])
+  useEffect(() => {
+    if (mode === 'library') void refreshLibrary().catch((failure: unknown) => setError(messageOf(failure)))
+  }, [mode, refreshLibrary])
+  useEffect(() => {
+    if (external) { setFileId(external.fileId); setMode('editor') }
+  }, [external])
 
   const updateHistory = useCallback((next: History) => {
     historyRef.current = next
@@ -127,23 +135,12 @@ export function PdfToolsPage() {
   }, [mode, redo, removeSelected, undo])
   useEffect(() => {
     const id = currentFile?.id
-    if (!id) { setPdf(null); setHistory(empty); setFields([]); return }
+    if (!id || mode !== 'editor') { setPdf(null); setHistory(empty); setFields([]); return }
     let canceled = false
     let document: PDFDocumentProxy | undefined
-    setLoading(true); setError(''); setSaved(''); setSelectedId(undefined); setPageIndex(0)
+    setLoading(true); setError(''); setSaved(''); setSelectedId(undefined); setPageIndex(0); setTextEditing(true)
     void Promise.all([desktop().documents.readPdf(id), desktop().documents.getPdfFields(id)]).then(async ([bytes, formFields]) => {
-      const pdfAssets = new URL('./pdfjs/', window.location.href)
-      const task = getDocument({
-        data: new Uint8Array(bytes),
-        isEvalSupported: false,
-        enableXfa: false,
-        cMapUrl: new URL('cmaps/', pdfAssets).href,
-        cMapPacked: true,
-        standardFontDataUrl: new URL('standard_fonts/', pdfAssets).href,
-        wasmUrl: new URL('wasm/', pdfAssets).href,
-        // Electron's file: origin cannot fetch these URLs in the worker.
-        useWorkerFetch: window.location.protocol !== 'file:',
-      })
+      const task = openPdf(bytes)
       document = await task.promise
       if (canceled) { await document.destroy(); return }
       const cached = drafts.get(id)
@@ -161,10 +158,10 @@ export function PdfToolsPage() {
       if (!canceled) { setPdf(document); setHistory(state); historyRef.current = state; setFields(formFields); setLoading(false) }
     }).catch((value: unknown) => { if (!canceled) { setError(messageOf(value)); setLoading(false); setPdf(null) } })
     return () => { canceled = true; if (document) void document.destroy() }
-  }, [currentFile?.id])
+  }, [currentFile?.id, mode])
   useEffect(() => { if (pageIndex >= history.present.pages.length) setPageIndex(Math.max(0, history.present.pages.length - 1)) }, [history.present.pages.length, pageIndex])
   useEffect(() => {
-    setTextFragments([]); setReplacementFragment(undefined); setTextSearch('')
+    setTextFragments([])
     const sourceIndex = page?.sourceIndex
     const rotation = page?.rotation
     if (!textEditing || !pdf || sourceIndex == null || rotation === undefined) return
@@ -173,7 +170,8 @@ export function PdfToolsPage() {
       const viewport = source.getViewport({ scale: 1, rotation })
       const content = await source.getTextContent()
       const fragments: TextFragment[] = []
-      for (const item of content.items) {
+      for (const [key, item] of content.items.entries()) {
+        if (fragments.length >= 3000) break
         if (!('str' in item) || !item.str.trim() || !item.width) continue
         const matrix = Util.transform(viewport.transform, item.transform)
         const angle = Math.atan2(matrix[1], matrix[0])
@@ -188,22 +186,41 @@ export function PdfToolsPage() {
         const width = item.width * viewport.scale
         const corners = [[left, top], [left + Math.cos(angle) * width, top + Math.sin(angle) * width], [left - Math.sin(angle) * height, top + Math.cos(angle) * height], [left + Math.cos(angle) * width - Math.sin(angle) * height, top + Math.sin(angle) * width + Math.cos(angle) * height]]
         const x = Math.min(...corners.map((point) => point[0])); const y = Math.min(...corners.map((point) => point[1]))
-        fragments.push({ text: item.str, x, y, width: Math.max(8, Math.max(...corners.map((point) => point[0])) - x), height: Math.max(8, Math.max(...corners.map((point) => point[1])) - y), fontSize: height, rotation })
+        fragments.push({ key, text: item.str, x, y, width: Math.max(8, Math.max(...corners.map((point) => point[0])) - x), height: Math.max(8, Math.max(...corners.map((point) => point[1])) - y), fontSize: height, rotation })
       }
       if (!canceled) setTextFragments(fragments)
     }).catch((value: unknown) => { if (!canceled) setError(messageOf(value)) })
     return () => { canceled = true }
   }, [pdf, page?.sourceIndex, page?.rotation, textEditing])
 
-  const importPdfs = async () => {
+  const openFiles = async (id?: string) => {
     setBusy(true)
-    await run(async () => {
-      const before = PdfService.getSnapshot().length
-      await PdfService.add()
-      const added = PdfService.getSnapshot()[before]
-      if (added) { setFileId(added.id); setMode('editor') }
-    })
-    setBusy(false)
+    setError('')
+    try {
+      const [opened] = id ? [await PdfService.reopen(id)] : await PdfService.add()
+      if (opened) { setFileId(opened.id); setMode('editor') }
+    } catch (error) { setError(messageOf(error)) }
+    finally { setBusy(false) }
+  }
+  const forgetPdf = async (id: string) => {
+    await desktop().documents.forgetPdf(id)
+    await refreshLibrary()
+  }
+  const replaceText = (fragment: TextFragment, text: string) => {
+    if (!page) return
+    const previous = page.annotations.find((item) => item.replacementKey === fragment.key)
+    const fontSize = text.length > fragment.text.length
+      ? Math.max(5, fragment.fontSize * fragment.text.length / text.length)
+      : fragment.fontSize
+    const item: PdfAnnotation = {
+      id: previous?.id ?? crypto.randomUUID(), type: 'text', replacement: true, replacementKey: fragment.key,
+      x: fragment.x, y: fragment.y, width: fragment.width, height: fragment.height,
+      rotation: fragment.rotation, fontSize, text, color: previous?.color ?? '#172033',
+      fill: previous?.fill ?? '#ffffff', opacity: 1, strokeWidth: 1,
+    }
+    const annotations = page.annotations.filter((annotation) => annotation.id !== item.id)
+    commitPages(history.present.pages.map((entry) => entry.id === page.id ? { ...entry, annotations: [...annotations, item] } : entry))
+    setSelectedId(item.id)
   }
   const save = async () => {
     if (!currentFile || !page || busy) return
@@ -246,20 +263,34 @@ export function PdfToolsPage() {
     if (action === 'down' && pageIndex < pages.length - 1) { [pages[pageIndex + 1], pages[pageIndex]] = [pages[pageIndex], pages[pageIndex + 1]]; setPageIndex(pageIndex + 1) }
     commitPages(pages); setSelectedId(undefined)
   }
-  return <section className="tool-page pdf-studio">
+  return <section className={'tool-page pdf-studio' + (readingView ? ' is-reading' : '')}>
     <ToolHeader title="PDF Tools" detail="Open, create, annotate, and organize your documents">
-      <button className="utility-button" type="button" disabled={busy || !window.omniTool} onClick={() => void importPdfs()}><FilePlus2 size={17} />Add PDFs</button>
+      <button className="utility-button" type="button" disabled={busy || !window.omniTool} onClick={() => void openFiles()}><FilePlus2 size={17} />Add PDFs</button>
       {mode === 'editor' && <button className="utility-button primary" type="button" disabled={busy || loading || !page} onClick={() => void save()}>{busy ? <LoaderCircle size={17} className="is-spinning" /> : <Download size={17} />}{busy ? 'Saving copy...' : 'Save edited PDF'}</button>}
     </ToolHeader>
-    <div className="pdf-studio-tabs"><div className="segmented" aria-label="PDF workspace"><button type="button" aria-pressed={mode === 'editor'} onClick={() => setMode('editor')}>Visual editor</button><button type="button" aria-pressed={mode === 'organize'} onClick={() => setMode('organize')}>Merge & extract</button></div>{currentFile && <span className="pdf-draft-status">{history.dirty ? <><span />Unsaved edits</> : <><Check size={14} />Original preserved</>}</span>}</div>
+    <div className="pdf-studio-tabs"><div className="segmented" aria-label="PDF workspace">
+      <button type="button" aria-pressed={mode === 'library'} onClick={() => setMode('library')}>Library</button>
+      <button type="button" aria-pressed={mode === 'editor'} disabled={!currentFile} onClick={() => setMode('editor')}>Reader & editor</button>
+      <button type="button" aria-pressed={mode === 'organize'} onClick={() => setMode('organize')}>Merge & extract</button>
+      <button type="button" aria-pressed={mode === 'size'} onClick={() => setMode('size')}>PDF Size tools</button>
+    </div>{mode === 'editor' && currentFile && <span className="pdf-draft-status">{history.dirty ? <><span />Unsaved edits</> : <><Check size={14} />Original preserved</>}</span>}</div>
     <ErrorNotice message={error} onDismiss={() => setError('')} />
     {saved && <p className="success-notice" role="status">{saved}</p>}
-    {mode === 'organize' ? <PdfOperations /> : !files.length ? <div className="pdf-start-screen"><div className="pdf-start-illustration"><FileText size={58} strokeWidth={1.2} /><span><PenTool size={22} /></span></div><h4>Your documents. Your finishing touches.</h4><p>Open a PDF to add text, images, highlights, drawings, and signatures. Reorder pages and fill forms, then save an edited copy.</p><button className="utility-button primary" type="button" disabled={busy || !window.omniTool} onClick={() => void importPdfs()}><Plus size={18} />Open a PDF</button><small>Original files stay untouched · Up to 100 MB per file</small></div>
+    {mode === 'size' ? <PdfSizePanel currentPdf={currentFile} /> : mode === 'organize' ? <PdfOperations /> : (mode === 'library' || !currentFile) ?
+      <PdfLibraryShelf files={library} busy={busy} onImport={() => void openFiles()} onOpen={(id) => void openFiles(id)} onForget={forgetPdf} />
       : <>
-        <div className="pdf-document-bar"><label>Document<select aria-label="PDF document" value={currentFile?.id ?? ''} disabled={busy || loading} onChange={(event) => setFileId(event.target.value)}>{files.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}</select></label><span>{history.present.pages.length} pages</span><div className="pdf-zoom"><IconButton icon={ZoomOut} label="Zoom out PDF" disabled={zoom <= 0.25} onClick={() => setZoom((value) => Math.max(0.25, value - 0.1))} /><output>{Math.round(zoom * 100)}%</output><IconButton icon={ZoomIn} label="Zoom in PDF" disabled={zoom >= 2.5} onClick={() => setZoom((value) => Math.min(2.5, value + 0.1))} /><button className="utility-button" type="button" onClick={() => setZoom(0.85)}>Reset zoom</button></div></div>
+        <div className="pdf-document-bar"><label>Document<select aria-label="PDF document" value={currentFile?.id ?? ''} disabled={busy || loading} onChange={(event) => setFileId(event.target.value)}>{files.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}</select></label><span>{history.present.pages.length} pages</span><div className="pdf-zoom"><button className="utility-button" type="button" aria-pressed={readingView} onClick={() => {
+          setReadingView(!readingView)
+          if (!readingView) { setTool('select'); setTextEditing(true) }
+        }}>Reading view</button><IconButton icon={ZoomOut} label="Zoom out PDF" disabled={zoom <= 0.25} onClick={() => setZoom((value) => Math.max(0.25, value - 0.1))} /><output>{Math.round(zoom * 100)}%</output><IconButton icon={ZoomIn} label="Zoom in PDF" disabled={zoom >= 2.5} onClick={() => setZoom((value) => Math.min(2.5, value + 0.1))} /><button className="utility-button" type="button" onClick={() => {
+          if (!page || !scrollArea.current) return
+          const style = getComputedStyle(scrollArea.current)
+          const usable = scrollArea.current.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+          setZoom(Math.max(0.25, Math.min(2.5, (usable - 8) / displayedSize(page).width)))
+        }}>Fit width</button></div></div>
         <div className="pdf-tool-ribbon" role="toolbar" aria-label="PDF editing tools">
-          {tools.map(({ id, label, icon: Icon }) => <button type="button" key={id} className={tool === id ? 'is-active' : ''} disabled={!page || loading || busy} aria-pressed={tool === id} onClick={() => { setTool(id); if (id !== 'select') setSelectedId(undefined) }}><Icon size={17} /><span>{label}</span></button>)}
-          <button type="button" className={textEditing ? 'is-active' : ''} aria-pressed={textEditing} disabled={!page || page.sourceIndex === null || loading || busy} onClick={() => { setTextEditing((value) => !value); setSelectedId(undefined); setTool('select') }}><Type size={17} /><span>Edit existing text</span></button>
+          {tools.map(({ id, label, icon: Icon }) => <button type="button" key={id} className={tool === id ? 'is-active' : ''} disabled={!page || loading || busy} aria-pressed={tool === id} onClick={() => { setTool(id); if (id !== 'select') { setSelectedId(undefined); setTextEditing(false) } }}><Icon size={17} /><span>{label}</span></button>)}
+          <button type="button" className={textEditing ? 'is-active' : ''} aria-pressed={textEditing} disabled={!page || page.sourceIndex === null || loading || busy} onClick={() => { setTextEditing((value) => !value); setSelectedId(undefined); setTool('select') }}><Type size={17} /><span>Edit text</span></button>
           <button type="button" disabled={!page || loading || busy} onClick={() => imageInput.current?.click()}><ImagePlus size={17} /><span>Add image</span></button><button type="button" disabled={!page || loading || busy} onClick={() => setSignature(true)}><Signature size={17} /><span>Signature</span></button>
           <span className="pdf-ribbon-divider" /><IconButton icon={Undo2} label="Undo PDF edit" disabled={!history.past.length || busy} onClick={undo} /><IconButton icon={Redo2} label="Redo PDF edit" disabled={!history.future.length || busy} onClick={redo} />
           <input ref={imageInput} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
@@ -271,7 +302,12 @@ export function PdfToolsPage() {
         </div>
         {loading ? <div className="pdf-editor-loading" role="status"><LoaderCircle className="is-spinning" size={25} /><span>Opening your document...</span></div> : page && <div className="pdf-editor-workspace">
           <aside className="pdf-pages-panel"><div className="pdf-panel-heading"><strong>Pages</strong><span>{history.present.pages.length}</span></div><div className="pdf-thumbnails">{history.present.pages.map((entry, index) => <Thumbnail key={entry.id} document={pdf} page={entry} index={index} active={index === pageIndex} onSelect={() => changePage(index)} />)}</div><div className="pdf-page-actions"><IconButton icon={RotateCw} label="Rotate current page" onClick={() => organizePage('rotate')} /><IconButton icon={Copy} label="Duplicate current page" onClick={() => organizePage('duplicate')} /><IconButton icon={FilePlus2} label="Insert blank page" onClick={() => organizePage('blank')} /><IconButton icon={ArrowUp} label="Move current page up" disabled={pageIndex === 0} onClick={() => organizePage('up')} /><IconButton icon={ArrowDown} label="Move current page down" disabled={pageIndex === history.present.pages.length - 1} onClick={() => organizePage('down')} /><IconButton icon={Trash2} label="Delete current page" disabled={history.present.pages.length < 2} onClick={() => setDeletingPage(true)} /></div></aside>
-          <main className="pdf-page-stage"><div className="pdf-page-navigation"><IconButton icon={ChevronLeft} label="Previous PDF page" disabled={pageIndex === 0} onClick={() => changePage(pageIndex - 1)} /><span>Page {pageIndex + 1} of {history.present.pages.length}</span><IconButton icon={ChevronRight} label="Next PDF page" disabled={pageIndex >= history.present.pages.length - 1} onClick={() => changePage(pageIndex + 1)} /></div><div className="pdf-paper-scroll"><PdfPageSurface document={pdf} pages={history.present.pages} pageIndex={Math.min(pageIndex, history.present.pages.length - 1)} zoom={zoom} tool={tool} color={color} selectedId={selectedId} onSelect={setSelectedId} onPreview={(pages) => updateHistory({ ...historyRef.current, present: { ...historyRef.current.present, pages } })} onCommit={(pages, base) => { commitPages(pages, base); setTool('select') }} onEditText={() => { setTool('select'); requestAnimationFrame(() => document.getElementById('pdf-text-content')?.focus()) }} /></div><p className="pdf-stage-hint">{tool === 'select' ? 'Select an object to move or resize it. Delete removes the selected object.' : tool === 'text' ? 'Click on the page to add text. Edit its content in the properties panel.' : 'Drag on the page to draw. Use Select & move to adjust your work.'}</p></main>
+          <main className="pdf-page-stage"><div className="pdf-page-navigation"><IconButton icon={ChevronLeft} label="Previous PDF page" disabled={pageIndex === 0} onClick={() => changePage(pageIndex - 1)} /><span>Page {pageIndex + 1} of {history.present.pages.length}</span><IconButton icon={ChevronRight} label="Next PDF page" disabled={pageIndex >= history.present.pages.length - 1} onClick={() => changePage(pageIndex + 1)} /></div><div className="pdf-paper-scroll" ref={scrollArea}><div className="pdf-direct-stage"><PdfPageSurface document={pdf} pages={history.present.pages} pageIndex={Math.min(pageIndex, history.present.pages.length - 1)} zoom={zoom} tool={tool} color={color} selectedId={selectedId} onSelect={setSelectedId} onPreview={(pages) => updateHistory({ ...historyRef.current, present: { ...historyRef.current.present, pages } })} onCommit={(pages, base) => { commitPages(pages, base); setTool('select') }} onEditText={() => { setTool('select'); requestAnimationFrame(() => document.getElementById('pdf-text-content')?.focus()) }} />
+            {textEditing && tool === 'select' && <PdfTextTargets key={page.id + '.' + page.rotation} fragments={textFragments.map((fragment) => {
+              const edit = page.annotations.find((annotation) => annotation.replacementKey === fragment.key)
+              return edit ? { ...fragment, text: edit.text ?? fragment.text } : fragment
+            })} zoom={zoom} pageWidth={displayedSize(page).width * zoom} pageHeight={displayedSize(page).height * zoom} onReplace={replaceText} />}
+            </div></div><p className="pdf-stage-hint">{textEditing ? (textFragments.length ? 'Click text on the page to edit it.' : 'This page has no editable text. You can still add text and annotations.') : tool === 'select' ? 'Select an object to move or resize it. Delete removes the selected object.' : tool === 'text' ? 'Click on the page to add text. Edit its content in the properties panel.' : 'Drag on the page to draw. Use Select & move to adjust your work.'}</p></main>
           <aside className="pdf-properties-panel"><div className="pdf-panel-heading"><strong>{selected ? 'Object properties' : 'Document tools'}</strong></div>
             {selected ? <div className="pdf-properties">
               <span className="pdf-object-type">{selected.type}</span>
@@ -284,11 +320,6 @@ export function PdfToolsPage() {
               <div className="pdf-dimensions"><label>Width<input aria-label="PDF object width" type="number" min={8} max={displayedSize(page).width} value={Math.round(selected.width)} onChange={(event) => updateAnnotation({ width: Math.max(8, Math.min(displayedSize(page).width - selected.x, Number(event.target.value))) })} /></label><label>Height<input aria-label="PDF object height" type="number" min={8} max={displayedSize(page).height} value={Math.round(selected.height)} onChange={(event) => updateAnnotation({ height: Math.max(8, Math.min(displayedSize(page).height - selected.y, Number(event.target.value))) })} /></label></div>
               <button className="utility-button danger" type="button" onClick={removeSelected}><Trash2 size={16} />Delete object</button>
             </div> : <div className="pdf-properties pdf-properties-empty"><MousePointer2 size={27} /><p>Select text, a drawing, or an image to edit its properties.</p><label>Drawing color<input type="color" aria-label="PDF drawing color" value={color} onChange={(event) => setColor(event.target.value)} /></label><div className="pdf-mini-tip"><strong>Your original stays intact</strong><p>Added content is saved into a new PDF copy. Existing page text remains selectable.</p></div></div>}
-            {textEditing && <section className="pdf-existing-text"><h4>Existing text</h4><p>Select a text fragment to replace. The edited page becomes a flattened image in the saved copy, so covered original text is not retained as hidden content.</p><input aria-label="Find PDF text" placeholder="Find text on this page..." value={textSearch} onChange={(event) => setTextSearch(event.target.value)} /><div className="pdf-text-fragments">{textFragments.filter((fragment) => fragment.text.toLowerCase().includes(textSearch.toLowerCase())).slice(0, 150).map((fragment, index) => <button key={index} type="button" className={replacementFragment === fragment ? 'is-active' : ''} onClick={() => { setReplacementFragment(fragment); setReplacementText(fragment.text) }}>{fragment.text}</button>)}{!textFragments.length && <p>No replaceable text was found. Scanned pages require OCR, which is not included.</p>}</div>{replacementFragment && <><label>Replacement text<textarea aria-label="PDF replacement text" value={replacementText} maxLength={4000} onChange={(event) => setReplacementText(event.target.value)} /></label><label className="toggle-row"><input type="checkbox" aria-label="Accept flattening replaced PDF page" checked={acceptFlattening} onChange={(event) => setAcceptFlattening(event.target.checked)} />Flatten this page when saving</label><small>Text on this page will no longer be searchable or selectable in the saved copy. Other pages retain their original text.</small><button className="utility-button primary" type="button" disabled={!acceptFlattening} onClick={() => {
-              const fragment = replacementFragment
-              const item: PdfAnnotation = { id: crypto.randomUUID(), type: 'text', replacement: true, x: fragment.x, y: fragment.y, width: fragment.width, height: Math.max(fragment.height, fragment.fontSize * 1.3), rotation: fragment.rotation, fontSize: fragment.fontSize, text: replacementText, color, fill: '#ffffff', opacity: 1, strokeWidth: 1 }
-              commitPages(history.present.pages.map((entry) => entry.id === page.id ? { ...entry, annotations: [...entry.annotations, item] } : entry)); setSelectedId(item.id); setTool('select'); setReplacementFragment(undefined)
-            }}>Replace & flatten page</button></>}</section>}
             {!!fields.length && <details className="pdf-form-fields"><summary>Fill form fields <span>{fields.length}</span></summary><p>Values are applied when saving. Fields remain interactive unless you choose to flatten them.</p><label className="toggle-row"><input type="checkbox" aria-label="Flatten PDF form fields" checked={flattenForms} onChange={(event) => setFlattenForms(event.target.checked)} />Flatten form fields</label><small>Flattening is required if you reorganize or replace text on pages in a PDF with forms.</small>{fields.map((field) => <label key={field.name}>{field.name}{field.type === 'checkbox' ? <input aria-label={`Form field ${field.name}`} type="checkbox" disabled={field.readOnly} checked={Boolean(history.present.formValues[field.name])} onChange={(event) => commit({ ...history.present, formValues: { ...history.present.formValues, [field.name]: event.target.checked } })} /> : field.options ? <select aria-label={`Form field ${field.name}`} disabled={field.readOnly} value={String(history.present.formValues[field.name] ?? '')} onChange={(event) => commit({ ...history.present, formValues: { ...history.present.formValues, [field.name]: event.target.value } })}><option value="">Not selected</option>{field.options.map((option) => <option key={option}>{option}</option>)}</select> : <input aria-label={`Form field ${field.name}`} disabled={field.readOnly} value={String(history.present.formValues[field.name] ?? '')} maxLength={100_000} onChange={(event) => commit({ ...history.present, formValues: { ...history.present.formValues, [field.name]: event.target.value } })} />}</label>)}</details>}
           </aside>
         </div>}

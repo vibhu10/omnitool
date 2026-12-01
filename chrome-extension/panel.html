@@ -1,0 +1,31 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OmniTool Color Picker</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <header><img src="icon.png" width="38" height="38" alt=""><h1>OmniTool <small>Color Picker</small></h1></header>
+  <main>
+    <section aria-label="Selected color">
+      <div id="swatch"><output id="hex">#6865EE</output></div>
+      <button class="primary" type="button" id="pick">Pick from screen</button>
+      <label>Color value<input id="manual" maxlength="7" value="#6865EE" spellcheck="false" placeholder="#6865EE"></label>
+      <div class="values">
+        <button type="button" id="copy-hex">Copy HEX</button>
+        <button type="button" id="copy-rgb">Copy RGB</button>
+        <button type="button" id="save">Save color</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+    <section aria-labelledby="palette-heading">
+      <div class="section-heading"><h2 id="palette-heading">Palette</h2><button type="button" id="copy-palette">Copy CSS</button></div>
+      <ul id="palette"></ul>
+      <p id="empty">Save a color to use it again here.</p>
+    </section>
+  </main>
+</body>
+</html>

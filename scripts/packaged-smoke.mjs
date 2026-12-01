@@ -32,13 +32,18 @@ try {
   assert.equal(metadata.isolated, true)
   assert.equal(metadata.node, false)
   assert.deepEqual(await page.evaluate(() => ({ bridge: !!window.omniTool, require: typeof window.require, ipc: typeof window.ipcRenderer })), { bridge: true, require: 'undefined', ipc: 'undefined' })
-  const labels = ['Screen Recorder', 'PDF Tools', 'Color Picker', 'Website Inspector', 'Notes', 'Clipboard', 'Reminders', 'Settings']
+  const labels = ['Screen Recorder', 'PDF Tools', 'Color Picker', 'Website Inspector', 'Notes', 'Clipboard', 'Reminders', 'Settings', 'File Studio', 'Video Studio']
   const navigation = page.getByRole('navigation', { name: 'Primary tools' })
+  const toolMenu = page.getByRole('button', { name: 'All tools', exact: true })
+  await toolMenu.click()
   assert.equal(await navigation.getByRole('button').count(), labels.length)
+  await page.getByRole('button', { name: 'Close tool menu' }).click()
   for (const label of labels) {
+    await toolMenu.click()
     await navigation.getByRole('button', { name: new RegExp(label) }).click()
     await page.getByRole('heading', { name: label, exact: true }).last().waitFor()
   }
+  await toolMenu.click()
   await navigation.getByRole('button', { name: /Screen Recorder/ }).click()
   await page.keyboard.press('F1')
   const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
@@ -56,7 +61,7 @@ try {
       if (element instanceof HTMLElement && (element.scrollTop || element.scrollLeft)) element.scrollTo(0, 0)
     }
   })
-  await page.screenshot({ path: path.join(release, 'OmniTool-Windows-preview.png'), fullPage: true, animations: 'disabled' })
+  await page.screenshot({ path: path.join(release, 'OmniTool-Windows-preview.png'), fullPage: true, animations: 'disabled', mask: [page.locator('.preview-stage img')] })
   assert.deepEqual(errors, [])
   await writeFile(path.join(release, 'packaged-smoke.json'), JSON.stringify({ passed: true, checkedAt: new Date().toISOString(), version, executablePath, tools: labels.length, keyboardHelp: true, screenCount, capabilities, sandbox: true, contextIsolation: true, nodeIntegration: false }, null, 2) + '\n')
   console.log(`Packaged OmniTool ${version}: ${labels.length} tools, ${screenCount} screen(s), sandbox and preload verified.`)

@@ -5,6 +5,7 @@ import { desktop } from '../../shared/services/desktop'
 import { AsyncCheckbox, ConfirmDialog, ToolHeader } from '../../shared/components/ToolUi'
 import type { AppSettings } from '../../shared/types/desktop'
 import { version } from '../../../package.json'
+import { SubscriptionSettings } from './SubscriptionSettings'
 
 const tools = ['screen-recorder', 'pdf-tools', 'color-picker', 'website-inspector', 'notes', 'clipboard', 'reminders', 'settings'] as const
 
@@ -44,6 +45,7 @@ export function SettingsPage() {
     <section className="tool-page">
       <ToolHeader title="Settings" detail="Make this workspace yours" />
       {notice && <p className="success-notice" role="status">{notice}</p>}
+      <SubscriptionSettings />
       <section className="settings-section">
         <h4>Appearance</h4>
         <div className="setting-row">

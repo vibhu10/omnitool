@@ -3,30 +3,33 @@ import { createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { createRequire } from 'node:module'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { BrowserWindow } from 'electron'
 import type { VideoExportProgress, VideoSource } from '../../../src/shared/types/video-editor'
+import { usesProVideoEffects } from '../../../src/shared/types/video-editor'
 import type { RegisterIpc } from '../../shared/ipc'
 import type { RecordingStore } from '../screen-recorder/RecordingStore'
 import { idValue } from '../../shared/validation'
 import { electron } from '../../shared/runtime'
+import { mediaBinaries } from '../../shared/media-binaries'
 import { buildVideoFilters, validateVideoEdit } from './edit'
+import { createVideoProjectOperations } from './project'
 
-const require = createRequire(import.meta.url)
-function binaries() {
-  const ffmpeg = require('ffmpeg-static') as string | null
-  const ffprobe = require('@derhuerst/ffprobe-static') as string
-  if (!ffmpeg || !ffprobe) throw new Error('Video export is unavailable on this operating system.')
-  const unpack = (value: string) => value.replace(/app\.asar([/\\])/g, 'app.asar.unpacked$1')
-  return { ffmpeg: unpack(ffmpeg), ffprobe: unpack(ffprobe) }
+const videoExtensions = ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'mts', 'm2ts', 'mpg', 'mpeg', 'ogv']
+const audioExtensions = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'aiff', 'aif', 'mp4', 'webm']
+const audioMimes: Record<string, string> = {
+  wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac',
+  flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg',
+  aiff: 'audio/aiff', aif: 'audio/aiff', mp4: 'audio/mp4', webm: 'audio/webm',
 }
+const maxSources = 40
+const mediaDemuxers = 'mov,matroska,webm,avi,mpegts,mpeg,mpegvideo,ogg,wav,mp3,aac,flac,aiff'
 
-async function inspect(filePath: string, durationHint?: number) {
+async function inspect(filePath: string, durationHint?: number, kind: 'video' | 'audio' = 'video') {
   const stats = await fs.stat(filePath)
-  if (!stats.isFile() || stats.size > 8 * 1024 ** 3) throw new Error('Choose a video smaller than 8 GB.')
+  if (!stats.isFile() || stats.size > 8 * 1024 ** 3) throw new Error('Choose a media file smaller than 8 GB.')
   const output = await new Promise<string>((resolve, reject) => {
-    const child = spawn(binaries().ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height,duration', '-of', 'json', filePath], { windowsHide: true, shell: false })
+    const child = spawn(mediaBinaries().ffprobe, ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-format_whitelist', mediaDemuxers, '-show_entries', 'format=duration:stream=codec_type,width,height,duration:stream_side_data=rotation', '-of', 'json', filePath], { windowsHide: true, shell: false })
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => { child.kill(); reject(new Error('Video information could not be read in time.')) }, 30_000)
@@ -35,16 +38,27 @@ async function inspect(filePath: string, durationHint?: number) {
     child.on('error', (error) => { clearTimeout(timer); reject(error) })
     child.on('close', (code) => { clearTimeout(timer); if (code === 0) resolve(stdout); else reject(new Error(`This video could not be opened. ${stderr.slice(-250)}`)) })
   })
-  const metadata = JSON.parse(output) as { format?: { duration?: string }; streams?: { codec_type?: string; width?: number; height?: number; duration?: string }[] }
+  const metadata = JSON.parse(output) as {
+    format?: { duration?: string }
+    streams?: { codec_type?: string; width?: number; height?: number; duration?: string; side_data_list?: { rotation?: number }[] }[]
+  }
   const video = metadata.streams?.find((stream) => stream.codec_type === 'video')
-  const duration = Number(metadata.format?.duration ?? video?.duration) || durationHint || 0
+  const audio = metadata.streams?.find((stream) => stream.codec_type === 'audio')
+  const duration = Number(metadata.format?.duration ?? (kind === 'audio' ? audio?.duration : video?.duration)) || durationHint || 0
+  if (kind === 'audio') {
+    if (!audio || !Number.isFinite(duration) || duration < 0.05 || duration > 86_400)
+      throw new Error('Choose an audio file with a readable track and duration.')
+    return { duration, width: 0, height: 0, hasAudio: true, size: stats.size, kind }
+  }
   if (!video?.width || !video.height || !Number.isFinite(duration) || duration <= 0 || duration > 86_400)
     throw new Error('This video has no readable duration or video track. Try an MP4 or a completed OmniTool recording.')
   if (video.width > 16384 || video.height > 16384) throw new Error('This video resolution is too large to edit.')
-  return { duration, width: video.width, height: video.height, hasAudio: !!metadata.streams?.some((stream) => stream.codec_type === 'audio'), size: stats.size }
+  const rotation = video.side_data_list?.find((data) => data.rotation !== undefined)?.rotation ?? 0
+  const [width, height] = Math.abs(rotation) % 180 === 90 ? [video.height, video.width] : [video.width, video.height]
+  return { duration, width, height, hasAudio: !!audio, size: stats.size, kind }
 }
 
-export function registerVideoEditor(register: RegisterIpc, getWindow: () => BrowserWindow | null, recordings: RecordingStore) {
+export function registerVideoEditor(register: RegisterIpc, getWindow: () => BrowserWindow | null, recordings: RecordingStore, requirePro: () => Promise<void>) {
   const sources = new Map<string, { path: string; info: VideoSource }>()
   const exports = new Map<string, string>()
   const jobs = new Map<string, { child?: ChildProcessWithoutNullStreams; cancelled: boolean }>()
@@ -53,14 +67,33 @@ export function registerVideoEditor(register: RegisterIpc, getWindow: () => Brow
     const window = getWindow()
     if (window && !window.isDestroyed()) window.webContents.send('videoEditor:progress', progress)
   }
-  const add = async (filePath: string, durationHint?: number) => {
-    if (sources.size >= 10) throw new Error('Close another video before opening a new one.')
-    const metadata = await inspect(filePath, durationHint)
+  const prepareSource = async (filePath: string, kind: 'video' | 'audio', durationHint?: number): Promise<VideoSource> => {
+    const extension = path.extname(filePath).slice(1).toLowerCase()
+    if (!(kind === 'audio' ? audioExtensions : videoExtensions).includes(extension))
+      throw new Error('Unsupported ' + kind + ' file type: ' + extension)
+    const metadata = await inspect(filePath, durationHint, kind)
     const id = randomUUID()
-    const info: VideoSource = { ...metadata, id, name: path.basename(filePath), url: `omni-video://source/${id}` }
-    sources.set(id, { path: filePath, info })
+    return { ...metadata, id, name: path.basename(filePath), url: 'omni-video://source/' + id }
+  }
+  const add = async (filePath: string, durationHint?: number, kind: 'video' | 'audio' = 'video') => {
+    if (sources.size >= maxSources) throw new Error('Close an open editing session to import more media.')
+    const info = await prepareSource(filePath, kind, durationHint)
+    if (sources.size >= maxSources) throw new Error('Close an open editing session to import more media.')
+    sources.set(info.id, { path: filePath, info })
     return info
   }
+  const project = createVideoProjectOperations({
+    getWindow,
+    lookupSource: (id) => sources.get(id),
+    prepareSource,
+    validateEdit: validateVideoEdit,
+    commitSources: (entries) => {
+      if (sources.size + entries.length > maxSources) throw new Error('Close an open editing session to load this project.')
+      entries.forEach((entry) => sources.set(entry.info.id, entry))
+    },
+  })
+  register('videoEditor:saveProject', project.saveProject)
+  register('videoEditor:openProject', project.openProject)
   electron.protocol.handle('omni-video', async (request) => {
     try {
       const url = new URL(request.url)
@@ -68,7 +101,10 @@ export function registerVideoEditor(register: RegisterIpc, getWindow: () => Brow
       const source = sources.get(url.pathname.slice(1))
       if (!source || !['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 404 })
       const stats = await fs.stat(source.path)
-      const mime = source.path.toLowerCase().endsWith('.webm') ? 'video/webm' : source.path.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4'
+      const extension = path.extname(source.path).slice(1).toLowerCase()
+      const mime = source.info.kind === 'audio'
+        ? audioMimes[extension] ?? 'application/octet-stream'
+        : extension === 'webm' ? 'video/webm' : extension === 'mov' ? 'video/quicktime' : 'video/mp4'
       const headers: Record<string, string> = { 'content-type': mime, 'accept-ranges': 'bytes', 'cache-control': 'no-store' }
       let start = 0
       let end = stats.size - 1
@@ -95,11 +131,37 @@ export function registerVideoEditor(register: RegisterIpc, getWindow: () => Brow
     } catch { /* Imported recordings may include their own duration. */ }
     return add(filePath, duration)
   })
-  register('videoEditor:importVideo', async () => {
+  const chooseVideos = async (multiple: boolean) => {
     const window = getWindow()
     if (!window) throw new Error('No active window.')
-    const result = await electron.dialog.showOpenDialog(window, { title: 'Open a video to edit', properties: ['openFile'], filters: [{ name: 'Video files', extensions: ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'] }] })
-    return result.canceled || !result.filePaths[0] ? null : add(result.filePaths[0])
+    const result = await electron.dialog.showOpenDialog(window, {
+      title: 'Import video clips',
+      properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'],
+      filters: [{ name: 'Video files', extensions: videoExtensions }],
+    })
+    const paths = multiple ? result.filePaths : result.filePaths.slice(0, 1)
+    if (result.canceled || !paths.length) return []
+    if (paths.length > 10 || paths.length + sources.size > maxSources) throw new Error('Import up to 10 source videos at a time.')
+    const imported: VideoSource[] = []
+    try {
+      for (const filePath of paths) imported.push(await add(filePath))
+      return imported
+    } catch (error) {
+      imported.forEach((media) => sources.delete(media.id))
+      throw error
+    }
+  }
+  register('videoEditor:importVideo', async () => (await chooseVideos(false))[0] ?? null)
+  register('videoEditor:importVideos', () => chooseVideos(true))
+  register('videoEditor:importAudio', async () => {
+    const window = getWindow()
+    if (!window) throw new Error('No active window.')
+    const result = await electron.dialog.showOpenDialog(window, {
+      title: 'Import music or voiceover',
+      properties: ['openFile'],
+      filters: [{ name: 'Audio files', extensions: audioExtensions }],
+    })
+    return result.canceled || !result.filePaths[0] ? null : add(result.filePaths[0], undefined, 'audio')
   })
   register('videoEditor:release', (value) => { sources.delete(idValue(value)) })
   register('videoEditor:cancelExport', (value) => {
@@ -116,8 +178,17 @@ export function registerVideoEditor(register: RegisterIpc, getWindow: () => Brow
     if (jobs.size) throw new Error('Finish or cancel the current export first.')
     if (!input || typeof input !== 'object') throw new Error('Invalid video edit.')
     const source = sources.get(idValue((input as { sourceId?: unknown }).sourceId))
-    if (!source) throw new Error('Open the video again before exporting.')
-    const request = validateVideoEdit(input, source.info)
+    if (!source || source.info.kind === 'audio') throw new Error('Open the video again before exporting.')
+    const request = validateVideoEdit(input, source.info, [...sources.values()].map((entry) => entry.info))
+    if (usesProVideoEffects(request)) await requirePro()
+    const usedIds = new Set(request.segments.flatMap((segment) => segment.sourceId ? [segment.sourceId] : []))
+    request.soundtracks?.forEach((track) => usedIds.add(track.sourceId))
+    usedIds.delete(source.info.id)
+    const media = [source, ...Array.from(usedIds, (id) => {
+      const entry = sources.get(id)
+      if (!entry) throw new Error('Reopen missing source media before exporting.')
+      return entry
+    })]
     const window = getWindow()
     if (!window) throw new Error('No active window.')
     const chosen = await electron.dialog.showSaveDialog(window, { title: 'Export edited video', defaultPath: path.join(path.dirname(source.path), `${path.parse(source.path).name}-edited.${request.format}`), filters: [{ name: request.format === 'mp4' ? 'MP4 video' : 'WebM video', extensions: [request.format] }] })
@@ -149,18 +220,22 @@ export function registerVideoEditor(register: RegisterIpc, getWindow: () => Brow
       const fontCandidates = process.platform === 'win32' ? [path.join(process.env.WINDIR ?? 'C:\\Windows', 'Fonts', 'arial.ttf')] : process.platform === 'darwin' ? ['/System/Library/Fonts/Supplemental/Arial.ttf', '/Library/Fonts/Arial.ttf'] : ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf']
       let fontFile: string | undefined
       for (const name of fontCandidates) { try { await fs.access(name); fontFile = name; break } catch { /* Try another installed font. */ } }
-      const graph = buildVideoFilters(request, source.info, textFiles.map((file) => path.basename(file)), fontFile)
-      const args = ['-hide_banner', '-nostdin', '-y', '-i', source.path]
+      const graph = buildVideoFilters(request, source.info, textFiles.map((file) => path.basename(file)), fontFile, media.slice(1).map((entry) => entry.info))
+      const script = path.join(scratch, 'filters.txt')
+      await fs.writeFile(script, graph.filter, 'utf8')
+      const args = ['-hide_banner', '-nostdin', '-y', '-filter_complex_threads', '1']
+      media.forEach((entry) => args.push('-protocol_whitelist', 'file,pipe', '-format_whitelist', mediaDemuxers, '-i', entry.path))
       imageFiles.forEach((file) => args.push('-loop', '1', '-i', file))
-      args.push('-filter_complex', graph.filter, '-map', '[video]')
+      args.push('-/filter_complex', script, '-map', '[video]')
       if (graph.audio) args.push('-map', '[audio]')
       else args.push('-an')
-      if (request.format === 'mp4') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-f', 'mp4')
-      else args.push('-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '4', '-crf', '31', '-b:v', '0', '-c:a', 'libopus', '-b:a', '128k', '-f', 'webm')
+      const quality = request.quality ?? 'balanced'
+      if (request.format === 'mp4') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', { compact: '28', balanced: '21', high: '16' }[quality], '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-f', 'mp4')
+      else args.push('-c:v', 'libvpx-vp9', '-deadline', 'good', '-cpu-used', '4', '-crf', { compact: '39', balanced: '31', high: '22' }[quality], '-b:v', '0', '-c:a', 'libopus', '-b:a', '128k', '-f', 'webm')
       args.push('-progress', 'pipe:1', '-nostats', temporary)
       emit({ jobId: request.jobId, progress: 0, status: 'encoding' })
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(binaries().ffmpeg, args, { shell: false, windowsHide: true, cwd: scratch })
+        const child = spawn(mediaBinaries().ffmpeg, args, { shell: false, windowsHide: true, cwd: scratch })
         job.child = child
         if (job.cancelled) child.kill()
         let stderr = ''

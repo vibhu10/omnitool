@@ -3,9 +3,18 @@
   $schema: 'https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json',
   appId: 'com.omnitool.desktop',
   asar: true,
-  asarUnpack: ['node_modules/ffmpeg-static/**', 'node_modules/@derhuerst/ffprobe-static/**'],
-  extraResources: [{ from: 'build/THIRD-PARTY-NOTICES.txt', to: 'THIRD-PARTY-NOTICES.txt' }],
+  electronFuses: {
+    runAsNode: false,
+    enableNodeOptionsEnvironmentVariable: false,
+    enableEmbeddedAsarIntegrityValidation: true,
+    onlyLoadAppFromAsar: true,
+  },
+  extraResources: [
+    { from: 'build/THIRD-PARTY-NOTICES.txt', to: 'THIRD-PARTY-NOTICES.txt' },
+    { from: '.cache/media/bin', to: 'media' },
+  ],
   productName: 'OmniTool',
+  fileAssociations: [{ ext: 'pdf', name: 'OmniTool PDF', role: 'Viewer', mimeType: 'application/pdf' }],
   directories: {
     output: 'release/${version}',
     buildResources: 'build',
@@ -23,6 +32,8 @@
     artifactName: '${productName}-${version}-macOS-${arch}.${ext}',
   },
   win: {
+    fileAssociations: [],
+    extraResources: [{ from: '.cache/native/OmniTool.ColorPicker.exe', to: 'native/OmniTool.ColorPicker.exe' }],
     icon: 'build/icon.ico',
     target: [
       {

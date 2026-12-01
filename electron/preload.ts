@@ -1,7 +1,8 @@
 import { ipcRenderer, contextBridge } from 'electron'
 import type { ScreenRecorderApi } from '../src/features/screen-recorder/types/recording'
-import type { DocumentsApi, WorkspaceApi, WorkspaceData } from '../src/shared/types/desktop'
+import type { DesktopToolsApi, DocumentsApi, WorkspaceApi, WorkspaceData } from '../src/shared/types/desktop'
 import type { VideoEditorApi, VideoExportProgress } from '../src/shared/types/video-editor'
+import type { BillingApi } from '../src/shared/types/billing'
 
 function subscribe(channel: string, callback: () => void) {
   const listener = () => callback()
@@ -48,6 +49,12 @@ const workspace: WorkspaceApi = {
   openDataFolder: () => ipcRenderer.invoke('workspace:openDataFolder'),
 }
 const documents: DocumentsApi = {
+  getLibrary: () => ipcRenderer.invoke('documents:getLibrary'),
+  reopenPdf: (id) => ipcRenderer.invoke('documents:reopenPdf', id),
+  forgetPdf: (id) => ipcRenderer.invoke('documents:forgetPdf', id),
+  readLibraryPdf: (id) => ipcRenderer.invoke('documents:readLibraryPdf', id),
+  takeExternalPdfs: () => ipcRenderer.invoke('documents:takeExternalPdfs'),
+  onExternalPdfs: (callback) => subscribe('documents:externalOpened', callback),
   readPdf: (id) => ipcRenderer.invoke('documents:readPdf', id),
   getPdfFields: (id) => ipcRenderer.invoke('documents:getPdfFields', id),
   saveEditedPdf: (request) => ipcRenderer.invoke('documents:saveEditedPdf', request),
@@ -59,6 +66,10 @@ const documents: DocumentsApi = {
 const videoEditor: VideoEditorApi = {
   openRecording: (fileName) => ipcRenderer.invoke('videoEditor:openRecording', fileName),
   importVideo: () => ipcRenderer.invoke('videoEditor:importVideo'),
+  importVideos: () => ipcRenderer.invoke('videoEditor:importVideos'),
+  importAudio: () => ipcRenderer.invoke('videoEditor:importAudio'),
+  openProject: () => ipcRenderer.invoke('videoEditor:openProject'),
+  saveProject: (edit) => ipcRenderer.invoke('videoEditor:saveProject', edit),
   release: (id) => ipcRenderer.invoke('videoEditor:release', id),
   export: (request) => ipcRenderer.invoke('videoEditor:export', request),
   cancelExport: (jobId) => ipcRenderer.invoke('videoEditor:cancelExport', jobId),
@@ -69,4 +80,24 @@ const videoEditor: VideoEditorApi = {
     return () => ipcRenderer.off('videoEditor:progress', listener)
   },
 }
-contextBridge.exposeInMainWorld('omniTool', { screenRecorder, workspace, documents, videoEditor })
+const tools: DesktopToolsApi = {
+  colorPickerGesture: process.platform === 'win32' ? 'right-hold' : 'click',
+  pickColor: () => ipcRenderer.invoke('tools:pickColor'),
+  cancelColorPick: () => ipcRenderer.invoke('tools:cancelColorPick'),
+  onColorPicked: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, hex: string) => callback(hex)
+    ipcRenderer.on('tools:colorPicked', listener)
+    return () => ipcRenderer.off('tools:colorPicked', listener)
+  },
+  onOpenToolSearch: (callback) => subscribe('tools:openSearch', callback),
+  saveFile: (name, bytes) => ipcRenderer.invoke('tools:saveFile', name, bytes),
+  convertMedia: (input, inputName, options) => ipcRenderer.invoke('tools:convertMedia', input, inputName, options),
+}
+const billing: BillingApi = {
+  status: () => ipcRenderer.invoke('billing:status'),
+  checkout: () => ipcRenderer.invoke('billing:checkout'),
+  portal: () => ipcRenderer.invoke('billing:portal'),
+  restore: (key) => ipcRenderer.invoke('billing:restore', key),
+  recoveryKey: () => ipcRenderer.invoke('billing:recoveryKey'),
+}
+contextBridge.exposeInMainWorld('omniTool', { screenRecorder, workspace, documents, videoEditor, tools, billing })
