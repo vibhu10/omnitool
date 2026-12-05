@@ -98,6 +98,24 @@ test('video projects overwrite atomically and reopen transitions and soundtracks
   assert.deepEqual(committed.map((batch) => batch.map(({ info }) => info.id)), [opened.sources.map(({ id }) => id)])
 })
 
+test('picture-in-picture media and source-time animation survive reopening a project', async (context) => {
+  const { operations } = await fixture(context)
+  const segments: SavedVideoEdit['segments'] = [{
+    start: 0, end: 4, speedCurve: [1, 2, 2, 0.75], speedRange: [0, 6],
+    keyframes: [{ time: 2, x: 55, y: 45, scale: 1.5, rotation: 5, easing: 'hold' }],
+  }]
+  const videoLayers: NonNullable<SavedVideoEdit['videoLayers']> = [{
+    id: 'photo', sourceId: 'second', name: 'Overlay', start: 0.1, end: 1, x: 80, y: 20, width: 30, opacity: 0.8,
+    inPoint: 1, animation: { enter: 'slide-left', exit: 'fade', duration: 0.2 },
+  }]
+  await operations.saveProject({ ...edit, segments, videoLayers })
+  const opened = await operations.openProject()
+  assert.ok(opened)
+  assert.deepEqual(opened.edit.segments, segments)
+  assert.deepEqual(opened.edit.videoLayers, [{ ...videoLayers[0], sourceId: opened.sources[1].id }])
+  assert.equal(opened.sources[1].name, 'second.webm')
+})
+
 test('video projects reject remote or device paths and missing local media before probing', async (context) => {
   const { operations, read, write, probes, committed } = await fixture(context)
   await operations.saveProject(edit)

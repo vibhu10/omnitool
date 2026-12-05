@@ -7,7 +7,7 @@ import type { AppSettings } from '../../shared/types/desktop'
 import { version } from '../../../package.json'
 import { SubscriptionSettings } from './SubscriptionSettings'
 
-const tools = ['screen-recorder', 'pdf-tools', 'color-picker', 'website-inspector', 'notes', 'clipboard', 'reminders', 'settings'] as const
+const tools = ['screen-recorder', 'pdf-tools', 'color-picker', 'website-inspector', 'notes', 'clipboard', 'reminders', 'settings', 'file-studio', 'video-studio', 'resume-builder'] as const
 
 export function SettingsPage() {
   const { data, run, flushNotes } = useWorkspace()

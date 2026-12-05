@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { AudioLines, Blend, Film, Image, Layers, Minus, Plus, Type, Volume2, VolumeX } from 'lucide-react'
+import { AudioLines, Blend, Diamond, Film, Image, Layers, Minus, Plus, Type, Volume2, VolumeX } from 'lucide-react'
 import type { VideoSegment, VideoSource } from '../../shared/types/video-editor'
 import { segmentDuration, timecode } from './timeline'
+import { clipPlaybackAt } from './clip-timing'
 import './studio-timeline.css'
 
 type Clip = { segment: VideoSegment; source: VideoSource }
-type Overlay = { id: string; kind: 'text' | 'image'; label: string; start: number; end: number }
+type Overlay = { id: string; kind: 'text' | 'image' | 'video'; label: string; start: number; end: number }
+const overlayIcons = { text: Type, image: Image, video: Film }
 type Soundtrack = { id: string; name: string; start: number; end: number; offset: number; volume: number }
 type Range = { start: number; end: number }
 type Trim = { index: number; edge: 'start' | 'end'; x: number; range: Range; secondsPerPixel: number }
@@ -161,7 +163,7 @@ export function StudioTimeline({
         event.preventDefault()
         event.currentTarget.focus()
         event.currentTarget.setPointerCapture(event.pointerId)
-        trim.current = { index, edge, range, x: event.clientX, secondsPerPixel: total / scaleWidth * (segment.speed ?? 1) }
+        trim.current = { index, edge, range, x: event.clientX, secondsPerPixel: total / scaleWidth * clipPlaybackAt(segment, range[edge]).rate }
       }}
       onPointerMove={(event) => {
         const active = trim.current
@@ -244,6 +246,10 @@ export function StudioTimeline({
                 onMoveClip(index, index + (event.key === 'ArrowLeft' ? -1 : 1))
               }}
             ><Film size={14} aria-hidden="true" /><strong>{index + 1}. {source.name}</strong><small>{timecode(segmentDuration(segment))}</small></button>
+            {segment.keyframes?.filter(({ time }) => time >= segment.start && time <= segment.end).map(({ time }) => (
+              <Diamond key={time} size={11} className="studio-keyframe-marker" aria-hidden="true"
+                style={{ left: (clipPlaybackAt(segment, time).time / segmentDuration(segment) * 100) + '%' }} />
+            ))}
             {trimHandle(index, 'start')}
             {trimHandle(index, 'end')}
           </div>)}
@@ -312,11 +318,14 @@ export function StudioTimeline({
         </>}
         <span className="studio-lane-label">Overlays</span>
         <div className="studio-track-lane studio-overlay-lane" aria-label="Timeline overlays" style={{ minHeight: Math.max(36, layerLayout.rows * 28 + 8) }}>
-          {layerLayout.items.map((item) => <button
+          {layerLayout.items.map((item) => {
+            const Icon = overlayIcons[item.kind]
+            return <button
             key={item.kind + item.id} type="button" className={'studio-track-overlay is-' + item.kind}
             disabled={disabled} aria-pressed={selectedOverlayId === item.id} onClick={() => onSelectOverlay(item.id, item.kind)}
             title={item.label} style={{ ...span(item.start, item.end), top: 4 + item.layer * 28 }}
-          >{item.kind === 'text' ? <Type size={13} aria-hidden="true" /> : <Image size={13} aria-hidden="true" />}<span>{item.label}</span></button>)}
+          ><Icon size={13} aria-hidden="true" /><span>{item.label}</span></button>
+          })}
           {!layerLayout.items.length && <div className="studio-track-empty"><Layers size={13} aria-hidden="true" />Text and images appear here</div>}
         </div>
         <span className="studio-playhead" aria-hidden="true" style={{ left: labelWidth + Math.min(scaleWidth - 2, marker) }} />

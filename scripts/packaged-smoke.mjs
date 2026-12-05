@@ -32,7 +32,7 @@ try {
   assert.equal(metadata.isolated, true)
   assert.equal(metadata.node, false)
   assert.deepEqual(await page.evaluate(() => ({ bridge: !!window.omniTool, require: typeof window.require, ipc: typeof window.ipcRenderer })), { bridge: true, require: 'undefined', ipc: 'undefined' })
-  const labels = ['Screen Recorder', 'PDF Tools', 'Color Picker', 'Website Inspector', 'Notes', 'Clipboard', 'Reminders', 'Settings', 'File Studio', 'Video Studio']
+  const labels = ['Screen Recorder', 'PDF Tools', 'Color Picker', 'Website Inspector', 'Notes', 'Clipboard', 'Reminders', 'Settings', 'File Studio', 'Video Studio', 'Resume Builder']
   const navigation = page.getByRole('navigation', { name: 'Primary tools' })
   const toolMenu = page.getByRole('button', { name: 'All tools', exact: true })
   await toolMenu.click()

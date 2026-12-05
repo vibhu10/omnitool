@@ -1,13 +1,15 @@
 import { useRef, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, ImagePlus, Plus, RotateCw, Scissors, SlidersHorizontal, Sparkles, Trash2, Type, Volume2 } from 'lucide-react'
-import type { VideoEditRequest, VideoImageOverlay, VideoSegment, VideoSource, VideoTextOverlay } from '../../shared/types/video-editor'
-import { isProTransition, videoLookOptions, videoMotionOptions, videoTransitionOptions } from '../../shared/types/video-editor'
+import { ArrowLeft, ArrowRight, Crosshair, ImagePlus, Play, Plus, RotateCw, Scan, Scissors, SlidersHorizontal, Sparkles, Trash2, Type, Volume2 } from 'lucide-react'
+import type { VideoEditRequest, VideoImageOverlay, VideoPictureOverlay, VideoSegment, VideoSource, VideoSpeedCurve, VideoTextOverlay, VideoTransition } from '../../shared/types/video-editor'
+import { isProTransition, maxVideoTextLayers, videoEffectOptions, videoLookOptions, videoMotionOptions, videoSpeedCurves, videoTransitionOptions } from '../../shared/types/video-editor'
 import { IconButton } from '../../shared/components/ToolUi'
 import { defaultEffects, segmentDuration, timecode, transitionDuration } from './timeline'
 import { CaptionControls } from './CaptionControls'
+import { ClipAnimationControls } from './ClipAnimationControls'
+import { LayerAnimationControls } from './LayerAnimationControls'
 
 export type Edit = Omit<VideoEditRequest, 'jobId' | 'sourceId'>
-export type VideoTab = 'trim' | 'text' | 'image' | 'picture' | 'audio' | 'motion'
+export type VideoTab = 'trim' | 'text' | 'image' | 'picture' | 'audio' | 'motion' | 'cutout'
 
 const tabs = [
   { id: 'trim', icon: Scissors, label: 'Cut' },
@@ -16,7 +18,15 @@ const tabs = [
   { id: 'picture', icon: SlidersHorizontal, label: 'Picture' },
   { id: 'motion', icon: Sparkles, label: 'Effects' },
   { id: 'audio', icon: Volume2, label: 'Sound' },
+  { id: 'cutout', icon: Scan, label: 'Cutout' },
 ] as const
+
+function transitionGroup(kind: VideoTransition['kind']) {
+  if (/dissolve|^dip-|^crossfade$/.test(kind)) return 'Dissolves'
+  if (/^wipe-|^soft-/.test(kind)) return 'Wipes'
+  if (/^slide-|^cover-|^reveal-/.test(kind)) return 'Movement'
+  return 'Shapes'
+}
 
 type InspectorProps = {
   tab: VideoTab
@@ -27,11 +37,24 @@ type InspectorProps = {
   source: VideoSource
   hasAudio: boolean
   duration: number
+  playhead: number
+  canCaption: boolean
+  captionFontSize: number
+  onGenerateCaptions(start: number, end: number): void
+  onTrackMotion(kind: 'text' | 'image' | 'video', id: string): void
+  trackingId?: string
+  cutoutControls?: ReactNode
+  clipTime: number
+  seekSelectedClip: (time: number) => void
+  previewTransition: () => void
   selectedText: VideoTextOverlay | undefined
   selectedImage: VideoImageOverlay | undefined
+  selectedPicture: VideoPictureOverlay | undefined
+  videos: VideoSource[]
   selectText: (id?: string) => void
   selectImage: (id?: string) => void
   addImage: (file: File) => Promise<void>
+  addVideoLayer: (source: VideoSource) => void
   selectClip: (index: number) => void
   updateClip: (patch: Partial<VideoSegment>) => void
   moveClip: (index: number, destination: number) => void
@@ -42,8 +65,9 @@ type InspectorProps = {
 }
 
 export function VideoInspector({
-  tab, setTab, edit, change, selectedIndex, source, hasAudio, duration, selectedText, selectedImage,
-  selectText, selectImage, addImage, selectClip, updateClip, moveClip, removeClip, duplicateClip, busy, soundtrackControls,
+  tab, setTab, edit, change, selectedIndex, source, hasAudio, duration, playhead, canCaption, captionFontSize, onGenerateCaptions,
+  onTrackMotion, trackingId, cutoutControls, clipTime, seekSelectedClip, previewTransition, selectedText, selectedImage,
+  selectedPicture, videos, selectText, selectImage, addImage, addVideoLayer, selectClip, updateClip, moveClip, removeClip, duplicateClip, busy, soundtrackControls,
 }: InspectorProps) {
   const imageInput = useRef<HTMLInputElement>(null)
   const clip = edit.segments[selectedIndex]
@@ -51,9 +75,15 @@ export function VideoInspector({
   const updateText = (patch: Partial<VideoTextOverlay>) => change({
     ...edit, overlays: edit.overlays.map((overlay) => overlay.id === selectedText?.id ? { ...overlay, ...patch } : overlay),
   })
-  const updateImage = (patch: Partial<VideoImageOverlay>) => change({
-    ...edit, images: edit.images?.map((overlay) => overlay.id === selectedImage?.id ? { ...overlay, ...patch } : overlay),
-  })
+  const visual = selectedImage ?? selectedPicture
+  const visualSource = videos.find((video) => video.id === selectedPicture?.sourceId)
+  const updateVisual = (patch: Partial<VideoPictureOverlay>) => {
+    if (selectedPicture && visualSource) {
+      const next = { ...selectedPicture, ...patch }
+      next.end = Math.min(next.end, next.start + visualSource.duration - next.inPoint)
+      change({ ...edit, videoLayers: edit.videoLayers?.map((layer) => layer.id === next.id ? next : layer) })
+    } else change({ ...edit, images: edit.images?.map((layer) => layer.id === selectedImage?.id ? { ...layer, ...patch } : layer) })
+  }
   const addText = () => {
     const id = crypto.randomUUID()
     change({ ...edit, overlays: [...edit.overlays, { id, text: 'Your title', x: 50, y: 85, start: 0, end: duration, fontSize: 48, color: '#FFFFFF', background: true }] })
@@ -86,10 +116,33 @@ export function VideoInspector({
             <NumberField label="Clip end" min={clip.start + 0.05} max={source.duration} step={0.01} value={clip.end} set={(end) => updateClip({ end })} />
           </div>
           <label>Speed
-            <select aria-label="Clip speed" value={clip.speed ?? 1} onChange={(event) => updateClip({ speed: Number(event.target.value) })}>
+            <select aria-label="Clip speed" value={clip.speed ?? 1} disabled={!!clip.speedCurve} onChange={(event) => updateClip({ speed: Number(event.target.value) })}>
               {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
             </select>
           </label>
+          <details className="video-control-details" open={clip.speedCurve ? true : undefined}>
+            <summary>Speed ramp · Pro</summary>
+            <label>Speed curve preset
+              <select aria-label="Speed curve preset" value={clip.speedCurve ? videoSpeedCurves.find(({ points }) => points.every((point, index) => point === clip.speedCurve?.[index]))?.kind ?? 'custom' : ''}
+                onChange={(event) => {
+                  const preset = videoSpeedCurves.find(({ kind }) => kind === event.target.value)
+                  const speedCurve: VideoSpeedCurve | undefined = preset ? [...preset.points] : event.target.value === 'custom' ? [1, 1, 1, 1] : undefined
+                  updateClip({ speedCurve, speedRange: speedCurve ? [clip.start, clip.end] : undefined })
+                }}>
+                <option value="">Constant speed</option>
+                {videoSpeedCurves.map(({ kind, label }) => <option value={kind} key={kind}>{label}</option>)}
+                <option value="custom">Custom curve</option>
+              </select>
+            </label>
+            {clip.speedCurve && <div className="video-field-pair">
+              {['Start speed', 'One-third speed', 'Two-thirds speed', 'End speed'].map((label, index) =>
+                <NumberField key={label} label={label + ' (×)'} min={0.25} max={4} step={0.05} value={clip.speedCurve![index]} set={(speed) => {
+                  const speedCurve: VideoSpeedCurve = [...clip.speedCurve!]
+                  speedCurve[index] = speed
+                  updateClip({ speedCurve })
+                }} />)}
+            </div>}
+          </details>
           <div className="video-field-pair">
             <NumberField label="Fade in (s)" min={0} max={4} step={0.1} value={clip.fadeIn ?? 0} set={(fadeIn) => updateClip({ fadeIn })} />
             <NumberField label="Fade out (s)" min={0} max={4} step={0.1} value={clip.fadeOut ?? 0} set={(fadeOut) => updateClip({ fadeOut })} />
@@ -101,13 +154,18 @@ export function VideoInspector({
                 updateClip({ transition: kind ? { kind, duration: clip.transition?.duration ?? 0.5 } : undefined })
               }}>
                 <option value="">Cut</option>
-                {videoTransitionOptions.map(({ kind, label }) =>
-                  <option key={kind} value={kind}>{label}{isProTransition(kind) ? ' · Pro' : ''}</option>)}
+                {['Dissolves', 'Wipes', 'Movement', 'Shapes'].map((group) => <optgroup key={group} label={group}>
+                  {videoTransitionOptions.filter(({ kind }) => transitionGroup(kind) === group).map(({ kind, label }) =>
+                    <option key={kind} value={kind}>{label}{isProTransition(kind) ? ' · Pro' : ''}</option>)}
+                </optgroup>)}
               </select>
             </label>
-            {clip.transition && <NumberField label="Transition duration (s)" min={0.05} max={4} step={0.05}
-              value={transitionDuration(edit.segments, selectedIndex)}
-              set={(duration) => updateClip({ transition: { kind: clip.transition!.kind, duration } })} />}
+            {clip.transition && <>
+              <NumberField label="Transition duration (s)" min={0.05} max={4} step={0.05}
+                value={transitionDuration(edit.segments, selectedIndex)}
+                set={(duration) => updateClip({ transition: { kind: clip.transition!.kind, duration } })} />
+              <button className="utility-button" onClick={previewTransition}><Play size={14} />Play transition</button>
+            </>}
           </>}
           <div className="tool-actions video-clip-actions">
             <IconButton icon={ArrowLeft} label="Move clip earlier" disabled={selectedIndex === 0} onClick={() => moveClip(selectedIndex, selectedIndex - 1)} />
@@ -118,7 +176,7 @@ export function VideoInspector({
         </>}
         {tab === 'motion' && <>
           <h3>Clip effects</h3>
-          <p className="video-helper">Preview effects here. Exporting with these effects requires Pro.</p>
+          <p className="video-helper">Keyframe animation is free. Preset motion, color looks, and video effects require Pro to export.</p>
           <label>Selected clip
             <select aria-label="Effects clip" value={selectedIndex} onChange={(event) => selectClip(Number(event.target.value))}>
               {edit.segments.map((item, index) => <option key={item.id ?? index} value={index}>Clip {index + 1}</option>)}
@@ -127,7 +185,8 @@ export function VideoInspector({
           <label>Motion preset
             <select aria-label="Clip motion" value={clip.motion?.kind ?? ''} onChange={(event) => {
               const kind = event.target.value as NonNullable<VideoSegment['motion']>['kind'] | ''
-              updateClip({ motion: kind ? { kind, scale: clip.motion?.scale ?? 1.25, duration: clip.motion?.duration } : undefined })
+              updateClip({ motion: kind ? { kind, scale: clip.motion?.scale ?? 1.25, duration: clip.motion?.duration } : undefined,
+                ...(kind ? { keyframes: undefined } : {}) })
             }}><option value="">None</option>{videoMotionOptions.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}</select>
           </label>
           {clip.motion && <>
@@ -147,10 +206,19 @@ export function VideoInspector({
           </label>
           {clip.look && <Slider label="Look strength" min={0} max={1} step={0.05} value={clip.look.strength}
             set={(strength) => updateClip({ look: { ...clip.look!, strength } })} />}
+          <label>Video effect
+            <select value={clip.effect?.kind ?? ''} onChange={(event) => {
+              const effect = videoEffectOptions.find(({ kind }) => kind === event.target.value)
+              updateClip({ effect: effect ? { kind: effect.kind, strength: clip.effect?.strength ?? 0.7 } : undefined })
+            }}><option value="">None</option>{videoEffectOptions.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}</select>
+          </label>
+          {clip.effect && <Slider label="Effect strength" min={0} max={1} step={0.05} value={clip.effect.strength}
+            set={(strength) => updateClip({ effect: { ...clip.effect!, strength } })} />}
+          <ClipAnimationControls key={clip.id} clip={clip} time={clipTime} onSeek={seekSelectedClip} onChange={updateClip} />
         </>}
         {tab === 'text' && <>
           <h3>Text layers</h3>
-          <button className="utility-button primary" onClick={addText} disabled={edit.overlays.length >= 30}><Plus size={15} />Add text</button>
+          <button className="utility-button primary" onClick={addText} disabled={edit.overlays.length >= maxVideoTextLayers}><Plus size={15} />Add text</button>
           {!!edit.overlays.length && <label>Text layer
             <select aria-label="Selected text layer" value={selectedText?.id ?? ''} onChange={(event) => selectText(event.target.value)}>
               <option value="" disabled>Select text</option>
@@ -170,38 +238,62 @@ export function VideoInspector({
               <NumberField label="Text end time" min={0} max={duration} step={0.01} value={selectedText.end} set={(end) => updateText({ end })} />
             </div>
             <label className="video-checkbox"><input type="checkbox" checked={selectedText.background} onChange={(event) => updateText({ background: event.target.checked })} />Readable background</label>
+            <LayerAnimationControls key={selectedText.id} animation={selectedText.animation} onChange={(animation) => updateText({ animation })} />
+            <MotionControls active={trackingId === selectedText.id} tracked={!!selectedText.tracking}
+              onTrack={() => onTrackMotion('text', selectedText.id)} onClear={() => updateText({ tracking: undefined })} />
             <button className="utility-button danger" onClick={() => { change({ ...edit, overlays: edit.overlays.filter((item) => item.id !== selectedText.id) }); selectText() }}><Trash2 size={15} />Delete text</button>
           </>}
-          <CaptionControls duration={duration} overlays={edit.overlays} fontSize={Math.max(16, Math.min(120, Math.round(source.height * 0.045)))}
+          <CaptionControls duration={duration} overlays={edit.overlays} fontSize={captionFontSize} playhead={playhead}
+            canGenerate={canCaption} onGenerate={onGenerateCaptions}
             onImport={(captions) => {
               change({ ...edit, overlays: [...edit.overlays, ...captions] })
               selectText(captions[0].id)
             }} />
         </>}
         {tab === 'image' && <>
-          <h3>Image layers</h3>
+          <h3>Visual layers</h3>
           <input ref={imageInput} type="file" accept="image/png,image/jpeg" aria-label="Choose video overlay image" hidden onChange={(event) => {
             const file = event.target.files?.[0]
             if (file) void addImage(file)
             event.target.value = ''
           }} />
           <button className="utility-button primary" disabled={(edit.images?.length ?? 0) >= 5} onClick={() => imageInput.current?.click()}><ImagePlus size={15} />Add image</button>
-          {!!edit.images?.length && <label>Image layer
-            <select aria-label="Selected video image" value={selectedImage?.id ?? ''} onChange={(event) => selectImage(event.target.value)}>
-              <option value="" disabled>Select image</option>
-              {edit.images.map((overlay) => <option key={overlay.id} value={overlay.id}>{overlay.name}</option>)}
+          <label>Add picture-in-picture · Pro
+            <select aria-label="Add picture-in-picture" value="" disabled={(edit.videoLayers?.length ?? 0) >= 4} onChange={(event) => {
+              const item = videos.find((media) => media.id === event.target.value)
+              if (item) addVideoLayer(item)
+            }}>
+              <option value="">Choose an imported video</option>
+              {videos.map((media) => <option key={media.id} value={media.id}>{media.name}</option>)}
+            </select>
+          </label>
+          {!!((edit.images?.length ?? 0) + (edit.videoLayers?.length ?? 0)) && <label>Selected layer
+            <select aria-label="Selected visual layer" value={visual?.id ?? ''} onChange={(event) => selectImage(event.target.value)}>
+              <option value="" disabled>Select a layer</option>
+              {(edit.images ?? []).map((layer) => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
+              {(edit.videoLayers ?? []).map((layer) => <option key={layer.id} value={layer.id}>{layer.name} · Video</option>)}
             </select>
           </label>}
-          {selectedImage && <>
-            <Slider label="Image width" min={1} max={100} value={selectedImage.width} set={(width) => updateImage({ width })} />
-            <Slider label="Horizontal position" min={0} max={100} value={selectedImage.x} set={(x) => updateImage({ x })} />
-            <Slider label="Vertical position" min={0} max={100} value={selectedImage.y} set={(y) => updateImage({ y })} />
-            <Slider label="Image opacity" min={0.01} max={1} step={0.01} value={selectedImage.opacity} set={(opacity) => updateImage({ opacity })} />
+          {visual && <>
+            <Slider label={selectedPicture ? 'Video width' : 'Image width'} min={1} max={100} value={visual.width} set={(width) => updateVisual({ width })} />
+            <Slider label="Horizontal position" min={0} max={100} value={visual.x} set={(x) => updateVisual({ x })} />
+            <Slider label="Vertical position" min={0} max={100} value={visual.y} set={(y) => updateVisual({ y })} />
+            <Slider label={selectedPicture ? 'Video opacity' : 'Image opacity'} min={0.01} max={1} step={0.01} value={visual.opacity} set={(opacity) => updateVisual({ opacity })} />
             <div className="video-field-pair">
-              <NumberField label="Image start time" min={0} max={duration} step={0.01} value={selectedImage.start} set={(start) => updateImage({ start })} />
-              <NumberField label="Image end time" min={0} max={duration} step={0.01} value={selectedImage.end} set={(end) => updateImage({ end })} />
+              <NumberField label="Layer start time" min={0} max={Math.max(0, visual.end - 0.001)} step={0.01} value={visual.start} set={(start) => updateVisual({ start })} />
+              <NumberField label="Layer end time" min={visual.start + 0.001} max={Math.min(duration, selectedPicture && visualSource ? visual.start + visualSource.duration - selectedPicture.inPoint : duration)}
+                step={0.01} value={visual.end} set={(end) => updateVisual({ end })} />
             </div>
-            <button className="utility-button danger" onClick={() => { change({ ...edit, images: edit.images?.filter((item) => item.id !== selectedImage.id) }); selectImage() }}><Trash2 size={15} />Delete image</button>
+            {selectedPicture && visualSource && <NumberField label="Video source in point" min={0} max={Math.max(0, visualSource.duration - 0.001)} step={0.01}
+              value={selectedPicture.inPoint} set={(inPoint) => updateVisual({ inPoint })} />}
+            <LayerAnimationControls key={visual.id} animation={visual.animation} onChange={(animation) => updateVisual({ animation })} />
+            <MotionControls active={trackingId === visual.id} tracked={!!visual.tracking}
+              onTrack={() => onTrackMotion(selectedPicture ? 'video' : 'image', visual.id)} onClear={() => updateVisual({ tracking: undefined })} />
+            <button className="utility-button danger" onClick={() => {
+              change(selectedPicture ? { ...edit, videoLayers: edit.videoLayers?.filter((item) => item.id !== visual.id) }
+                : { ...edit, images: edit.images?.filter((item) => item.id !== visual.id) })
+              selectImage()
+            }}><Trash2 size={15} />Delete {selectedPicture ? 'video layer' : 'image'}</button>
           </>}
         </>}
         {tab === 'picture' && <>
@@ -228,6 +320,7 @@ export function VideoInspector({
           <button className="utility-button" disabled={!hasAudio} onClick={() => change({ ...edit, volume: edit.volume === 0 ? 1 : 0 })}>{edit.volume === 0 ? 'Restore sound' : 'Mute video'}</button>
           {soundtrackControls}
         </>}
+        {tab === 'cutout' && cutoutControls}
         <div className="video-export-settings">
           <h3>Export settings</h3>
           <div className="video-field-pair">
@@ -257,11 +350,20 @@ export function VideoInspector({
   )
 }
 
+function MotionControls({ active, tracked, onTrack, onClear }: { active: boolean; tracked: boolean; onTrack(): void; onClear(): void }) {
+  return <div className="tool-actions">
+    <button type="button" className="utility-button" aria-pressed={active} onClick={onTrack}>
+      <Crosshair size={15} />{active ? 'Cancel point selection' : tracked ? 'Retrack motion' : 'Track motion'}
+    </button>
+    {tracked && <button type="button" className="utility-button" onClick={onClear}>Clear track</button>}
+  </div>
+}
+
 function NumberField({ label, min, max, step = 1, value, set }: {
   label: string; min: number; max: number; step?: number; value: number; set: (value: number) => void
 }) {
   return <label>{label}<input aria-label={label} type="number" min={min} max={Math.max(min, max)} step={step} value={Number(value.toFixed(3))} onChange={(event) => {
-    if (event.target.value !== '') set(Math.max(min, Math.min(max, Number(event.target.value))))
+    if (event.target.value !== '') set(Math.max(min, Math.min(Math.max(min, max), Number(event.target.value))))
   }} /></label>
 }
 

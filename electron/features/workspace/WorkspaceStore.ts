@@ -21,6 +21,7 @@ export const defaultSettings: AppSettings = {
 }
 export const maxBackupBytes = 50 * 1024 * 1024
 const toolIds: ToolId[] = [
+  'resume-builder',
   'video-studio',
   'file-studio',
   'screen-recorder',

@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { CheckCircle2, Download, Film, FolderOpen, LoaderCircle, Music2, Pause, Play, Plus, Redo2, Save, Scissors, Undo2, X } from 'lucide-react'
-import type { VideoExportResult, VideoImageOverlay, VideoSegment, VideoSoundtrack, VideoSource } from '../../shared/types/video-editor'
+import { CheckCircle2, Crosshair, Download, Film, FolderOpen, LoaderCircle, Music2, Pause, Play, Plus, Redo2, Save, Scissors, Undo2, X } from 'lucide-react'
+import type { MotionPoint, VideoClipEffect, VideoExportResult, VideoImageOverlay, VideoPictureOverlay, VideoSegment, VideoSoundtrack, VideoSource, VideoVisualLayer } from '../../shared/types/video-editor'
 import type { OpenedVideoProject } from '../../shared/types/video-project'
 import { messageOf } from '../../shared/services/desktop'
 import { IconButton } from '../../shared/components/ToolUi'
 import { VideoInspector, type Edit, type VideoTab } from './VideoInspector'
 import { clipAtTime, clipLookEffects, clipMotionTransform, fadeDuration, outputDimensions, previewOpacity, segmentDuration, timecode, timelineDuration, timelineOffsets, transitionDuration, transitionPreview } from './timeline'
-import { usesProVideoEffects } from '../../shared/types/video-editor'
+import { maxMotionTrackSeconds, maxVideoTextLayers, usesProVideoEffects } from '../../shared/types/video-editor'
 import { videoEditorApi } from './api'
 import { StudioTimeline } from './StudioTimeline'
 import { SoundtrackControls, SoundtrackPlayer } from './SoundtrackControls'
+import { clipPlaybackAt, sourceTimeAt } from './clip-timing'
+import { layerAnimationAt } from './layer-animation'
+import { VideoLayerPlayer } from './VideoLayerPlayer'
+import { CutoutControls } from './CutoutControls'
+import { captionLayers } from './captions'
+import { trackingOffset } from '../../shared/motion-path'
 import './video-editor.css'
 
 function clipFrom(source: VideoSource): VideoSegment {
@@ -20,17 +26,33 @@ function fileSize(value: number) {
   return (value / 1024 ** (value >= 1024 ** 3 ? 3 : 2)).toFixed(1) + (value >= 1024 ** 3 ? ' GB' : ' MB')
 }
 
-function previewFilter(effects: ReturnType<typeof clipLookEffects>) {
-  return `brightness(${1 + effects.brightness}) contrast(${effects.contrast}) saturate(${effects.saturation})`
+function previewFilter(effects: ReturnType<typeof clipLookEffects>, effect?: VideoClipEffect) {
+  const color = `brightness(${1 + effects.brightness}) contrast(${effects.contrast}) saturate(${effects.saturation})`
+  if (!effect) return color
+  const filter = {
+    'soft-focus': `blur(${effect.strength * 4}px)`, sepia: `sepia(${effect.strength})`,
+    'hue-shift': `hue-rotate(${effect.strength * 180}deg)`, negative: `invert(${effect.strength})`,
+  }[effect.kind]
+  return `${color} ${filter}`
 }
 
 function previewTransform(clip: VideoSegment, elapsed: number) {
   const pose = clipMotionTransform(clip, elapsed)
-  return `translate(${pose.x}%, ${pose.y}%) scale(${pose.scale})`
+  return `translate(${pose.x}%, ${pose.y}%) rotate(${pose.rotation}deg) scale(${pose.scale})`
 }
 
 function trimLayers<T extends { start: number; end: number }>(layers: T[], duration: number) {
   return layers.map((layer) => ({ ...layer, end: Math.min(layer.end, duration) })).filter((layer) => layer.end > layer.start)
+}
+
+function visualLayerStyle(layer: VideoVisualLayer, playhead: number) {
+  const animation = layerAnimationAt(layer, playhead)
+  const tracking = trackingOffset(layer.tracking, playhead)
+  return {
+    left: (layer.x + tracking.x + 100 * animation.x) + '%', top: (layer.y + tracking.y + 100 * animation.y) + '%', width: layer.width + '%',
+    opacity: layer.opacity * animation.opacity, pointerEvents: animation.opacity === 0 ? 'none' as const : undefined,
+    transform: `translate(${-layer.x}%, ${-layer.y}%)`,
+  }
 }
 
 async function readOverlay(file: File) {
@@ -57,6 +79,8 @@ async function readOverlay(file: File) {
 
 type EditorProps = { source: VideoSource; initialMedia?: VideoSource[]; project?: OpenedVideoProject; inline?: boolean; onClose: () => void }
 type Seek = { id: string; time: number; play: boolean }
+type LayerTarget = { kind: 'text' | 'image' | 'video'; id: string }
+type Analysis = 'captions' | 'track' | 'cutout'
 
 export function VideoEditor({ source, initialMedia = [], project, inline = false, onClose }: EditorProps) {
   const titleId = useId()
@@ -64,6 +88,8 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
   const video = useRef<HTMLVideoElement>(null)
   const transitionVideo = useRef<HTMLVideoElement>(null)
   const jobId = useRef<string>()
+  const analysisId = useRef<string>()
+  const trackingPoint = useRef<HTMLButtonElement>(null)
   const cleanup = useRef<ReturnType<typeof setTimeout>>()
   const mounted = useRef(false)
   const ownedMedia = useRef([source, ...initialMedia])
@@ -97,8 +123,11 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
   const [rendering, setRendering] = useState(false)
   const [progress, setProgress] = useState(0)
   const [result, setResult] = useState<VideoExportResult>()
+  const [analysis, setAnalysis] = useState<Analysis>()
+  const [target, setTarget] = useState<LayerTarget>()
+  const [cutoutResult, setCutoutResult] = useState<VideoSource>()
 
-  const disabled = busy || importing || saving
+  const disabled = busy || importing || saving || !!analysis
   const tracks = edit.soundtracks ?? []
   const videos = media.filter((item) => item.kind !== 'audio')
   const dirty = edit !== savedEdit.current
@@ -118,15 +147,18 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
   const blend = overlap > 0 ? Math.max(0, Math.min(1, transitionElapsed / overlap)) : 0
   const transition = transitionPreview(overlap > 0 ? previewClip.transition?.kind : undefined, blend)
   const elapsed = playhead - offsets[previewIndex]
-  const pictureOpacity = previewOpacity(previewClip, previewClip.start + elapsed * (previewClip.speed ?? 1))
+  const pictureOpacity = previewOpacity(previewClip, sourceTimeAt(previewClip, elapsed))
   const selectedText = edit.overlays.find((overlay) => overlay.id === textId)
   const selectedImage = edit.images?.find((overlay) => overlay.id === imageId)
+  const selectedPicture = edit.videoLayers?.find((layer) => layer.id === imageId)
   const dimensions = outputDimensions(edit, source)
   const previewHeight = inline ? 'clamp(140px, 32vh, 360px)' : '420px'
   const proEffects = usesProVideoEffects(edit)
   const cropped = edit.crop.width < 100 || edit.crop.height < 100
   const quarterTurn = edit.rotation === 90 || edit.rotation === 270
   const hasAudio = edit.segments.some((clip) => mediaById.get(clip.sourceId ?? source.id)?.hasAudio)
+  const canCaption = (edit.volume > 0 && edit.segments.some((clip) => (clip.volume ?? 1) > 0 && mediaById.get(clip.sourceId ?? source.id)?.hasAudio)) || tracks.some((track) => track.volume > 0 && track.offset < duration)
+  const captionFontSize = Math.max(16, Math.min(120, Math.round(dimensions.height * 0.045)))
 
   const applySeek = useCallback((element: HTMLVideoElement) => {
     const request = pendingSeek.current
@@ -145,7 +177,7 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
     reachedEnd.current = false
     const time = Math.max(clip.start, Math.min(clip.end, inputTime))
     setPreviewId(clip.id!)
-    setPlayhead(offsets[index] + (time - clip.start) / (clip.speed ?? 1))
+    setPlayhead(offsets[index] + clipPlaybackAt(clip, time).time)
     pendingSeek.current = { id: clip.id!, time, play }
     const element = video.current
     if (element) applySeek(element)
@@ -161,6 +193,7 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
         setRendering(event.status === 'encoding')
         setProgress(event.progress)
       }
+      if (event.jobId === analysisId.current) setProgress(event.progress)
     })
     return () => {
       mounted.current = false
@@ -168,16 +201,19 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
       element?.close()
       cleanup.current = setTimeout(() => {
         if (jobId.current) void videoEditorApi().cancelExport(jobId.current).catch(() => undefined)
+        if (analysisId.current) void videoEditorApi().cancelAnalysis(analysisId.current).catch(() => undefined)
         for (const item of ownedMedia.current) void videoEditorApi().release(item.id).catch(() => undefined)
       }, 0)
     }
   }, [])
 
+  useEffect(() => { if (target) trackingPoint.current?.focus() }, [target])
+
   useEffect(() => {
     const element = video.current
     if (!element) return
     if (pendingSeek.current?.id === previewClip.id) { applySeek(element); return }
-    const position = element.dataset.clip === previewClip.id && element.currentTime >= previewClip.start && element.currentTime < previewClip.end
+    const position = element.dataset.clip === previewClip.id && element.currentTime >= previewClip.start && element.currentTime <= previewClip.end
       ? element.currentTime : previewClip.start
     seekClip(previewIndex, position)
   }, [applySeek, previewClip, previewIndex, seekClip])
@@ -185,9 +221,9 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
   useEffect(() => {
     const element = video.current
     if (!element) return
-    element.playbackRate = previewClip.speed ?? 1
+    element.playbackRate = clipPlaybackAt(previewClip, element.currentTime).rate
     element.volume = Math.min(1, (previewClip.volume ?? 1) * edit.volume)
-  }, [previewClip.id, previewClip.speed, previewClip.volume, edit.volume])
+  }, [previewClip, edit.volume])
 
   useEffect(() => {
     const element = transitionVideo.current
@@ -196,9 +232,9 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
       return
     }
     const synchronize = () => {
-      const position = nextClip.start + transitionElapsed * (nextClip.speed ?? 1)
+      const position = sourceTimeAt(nextClip, transitionElapsed)
       if (Math.abs(element.currentTime - position) > 0.14) element.currentTime = position
-      element.playbackRate = nextClip.speed ?? 1
+      element.playbackRate = clipPlaybackAt(nextClip, position).rate
       element.volume = Math.min(1, (nextClip.volume ?? 1) * edit.volume * blend)
       if (playing && element.paused) void element.play().catch(() => undefined)
       if (!playing) element.pause()
@@ -210,18 +246,18 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
 
   useEffect(() => {
     const stopReload = (event: BeforeUnloadEvent) => {
-      if (busy || dirty) { event.preventDefault(); event.returnValue = '' }
+      if (busy || analysis || dirty) { event.preventDefault(); event.returnValue = '' }
     }
     window.addEventListener('beforeunload', stopReload)
     return () => window.removeEventListener('beforeunload', stopReload)
-  }, [busy, dirty])
+  }, [busy, analysis, dirty])
 
   const seekOutput = (time: number, play = false) => {
     const transition = edit.segments.findIndex((clip, index) => transitionDuration(edit.segments, index) > 0 &&
       time >= offsets[index + 1] && time < offsets[index] + segmentDuration(clip))
     if (transition >= 0) {
       const clip = edit.segments[transition]
-      seekClip(transition, clip.start + (time - offsets[transition]) * (clip.speed ?? 1), play)
+      seekClip(transition, sourceTimeAt(clip, time - offsets[transition]), play)
       return
     }
     const point = clipAtTime(edit.segments, time)
@@ -231,7 +267,8 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
   const onTimeUpdate = (element: HTMLVideoElement) => {
     if (element !== video.current || pendingSeek.current || reachedEnd.current) return
     const position = element.currentTime
-    const elapsed = Math.max(0, (position - previewClip.start) / (previewClip.speed ?? 1))
+    const { time: elapsed, rate } = clipPlaybackAt(previewClip, position)
+    if (element.playbackRate !== rate) element.playbackRate = rate
     setPlayhead(offsets[previewIndex] + Math.min(segmentDuration(previewClip), elapsed))
     const fadeIn = fadeDuration(previewClip, previewClip.fadeIn)
     const fadeOut = fadeDuration(previewClip, previewClip.fadeOut)
@@ -257,7 +294,7 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
 
   const advance = () => {
     const next = edit.segments[previewIndex + 1]
-    if (next) seekClip(previewIndex + 1, next.start + overlap * (next.speed ?? 1), true)
+    if (next) seekClip(previewIndex + 1, sourceTimeAt(next, overlap), true)
     else {
       reachedEnd.current = true
       video.current?.pause()
@@ -278,6 +315,7 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
     setResult(undefined)
     setSaveNotice('')
     setError('')
+    setTarget(undefined)
   }
   const selectClip = (index: number) => {
     const clip = edit.segments[index]
@@ -359,6 +397,17 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
       setImageId(image.id)
     } catch (failure) { setError(messageOf(failure)) }
   }
+  const addVideoLayer = (item: VideoSource) => {
+    if ((edit.videoLayers?.length ?? 0) >= 4) return
+    const start = Math.max(0, Math.min(playhead, duration - 0.05))
+    const layer: VideoPictureOverlay = {
+      id: crypto.randomUUID(), name: item.name.slice(0, 200), sourceId: item.id, inPoint: 0,
+      x: 92, y: 8, width: 32, start, end: Math.min(duration, start + item.duration), opacity: 1,
+    }
+    change({ ...edit, videoLayers: [...(edit.videoLayers ?? []), layer] })
+    setImageId(layer.id)
+    setTab('image')
+  }
   const importVideos = async () => {
     setImporting(true)
     setError('')
@@ -395,6 +444,79 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
   }
   const serializeEdit = () => ({ ...edit, sourceId: source.id,
     overlays: trimLayers(edit.overlays, duration), images: trimLayers(edit.images ?? [], duration),
+    ...(edit.videoLayers?.length && { videoLayers: trimLayers(edit.videoLayers, duration) }),
+  })
+  const runAnalysis = async (mode: Analysis, action: (id: string) => Promise<void>) => {
+    if (disabled || analysisId.current) return
+    const id = crypto.randomUUID()
+    analysisId.current = id
+    setAnalysis(mode)
+    setTarget(undefined)
+    setProgress(0)
+    setSaveNotice('')
+    setError('')
+    video.current?.pause()
+    try { await action(id) }
+    catch (failure) { if (mounted.current) setError(messageOf(failure)) }
+    finally {
+      analysisId.current = undefined
+      if (mounted.current) setAnalysis(undefined)
+    }
+  }
+
+  const generateCaptions = (start: number, end: number) => void runAnalysis('captions', async (jobId) => {
+    const captions = await videoEditorApi().autoCaption({ edit: { ...serializeEdit(), jobId }, start, end })
+    if (!mounted.current) return
+    if (!captions.length) throw new Error('No speech was found in this range.')
+    const layers = captionLayers(captions.slice(0, maxVideoTextLayers - edit.overlays.length), captionFontSize)
+    if (!layers.length) throw new Error('Remove a text layer before adding captions.')
+    change({ ...edit, overlays: [...edit.overlays, ...layers] })
+    setTextId(layers[0].id)
+    seekOutput(layers[0].start)
+    setSaveNotice(`${layers.length} captions added. Select a cue to review or edit it.`)
+  })
+
+  const layerFor = ({ kind, id }: LayerTarget) => {
+    const layers = kind === 'text' ? edit.overlays : kind === 'image' ? edit.images : edit.videoLayers
+    return layers?.find((layer) => layer.id === id)
+  }
+  const chooseTrackingPoint = (kind: LayerTarget['kind'], id: string) => {
+    if (target?.id === id) { setTarget(undefined); return }
+    const layer = layerFor({ kind, id })
+    if (!layer) return
+    const end = Math.min(layer.end, duration)
+    if (end - layer.start < 0.25) { setError('Give this layer at least a quarter second to track.'); return }
+    seekOutput(playhead >= layer.start && playhead <= end - 0.25 ? playhead : layer.start)
+    setTarget({ kind, id })
+  }
+  const assignPath = (target: LayerTarget, tracking: MotionPoint[]) => {
+    const next = <T extends { id: string; tracking?: MotionPoint[] }>(layers: T[]) => layers.map((layer) => layer.id === target.id ? { ...layer, tracking } : layer)
+    if (target.kind === 'text') change({ ...edit, overlays: next(edit.overlays) })
+    else if (target.kind === 'image') change({ ...edit, images: next(edit.images ?? []) })
+    else change({ ...edit, videoLayers: next(edit.videoLayers ?? []) })
+  }
+  const trackFrom = (x: number, y: number) => {
+    if (!target) return
+    const layer = layerFor(target)
+    if (!layer) { setTarget(undefined); return }
+    const start = Math.max(layer.start, playhead)
+    const end = Math.min(layer.end, duration, start + maxMotionTrackSeconds)
+    void runAnalysis('track', async (jobId) => {
+      const track = await videoEditorApi().trackMotion({ edit: { ...serializeEdit(), jobId }, start, end, x, y })
+      if (!mounted.current) return
+      assignPath(target, track.points)
+      setSaveNotice(track.lost ? `Detail lost at ${timecode(track.points.at(-1)!.time)}. The layer holds its last tracked position.` : 'Motion path applied to the selected layer.')
+    })
+  }
+
+  const createCutout = (start: number, end: number, background: string) => void runAnalysis('cutout', async (jobId) => {
+    const item = await videoEditorApi().cutout({ jobId, sourceId: selectedSource.id, start, end, background })
+    if (!item) return
+    if (!mounted.current) { await videoEditorApi().release(item.id); return }
+    ownedMedia.current = [...ownedMedia.current, item]
+    setMedia(ownedMedia.current)
+    setCutoutResult(item)
+    setSaveNotice('Cutout saved and added to source media.')
   })
   const saveProject = async () => {
     if (disabled) return
@@ -436,6 +558,7 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
   }
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const element = event.target as HTMLElement
+    if (event.key === 'Escape' && target) { event.preventDefault(); setTarget(undefined); return }
     if (!disabled && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault()
       void saveProject()
@@ -473,6 +596,15 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
     </header>
     <div className="video-editor-body">
       <div className="video-editor-main">
+        {analysis && <div className="video-processing" role="status">
+          <LoaderCircle size={17} className="video-spinner" />
+          <strong>{analysis === 'captions' ? (progress < 0.4 ? 'Preparing timeline audio' : 'Transcribing speech') : analysis === 'track' ? 'Tracking motion' : 'Removing background'}</strong>
+          <progress aria-label="Video processing progress" max={1} value={analysis === 'captions' ? undefined : progress} />
+          <button type="button" className="utility-button" onClick={() => {
+            if (analysisId.current) void videoEditorApi().cancelAnalysis(analysisId.current).catch((error) => setError(messageOf(error)))
+          }}>Cancel</button>
+        </div>}
+        {target && <p className="video-track-instruction" role="status">Click a distinct detail in the preview to track the next {maxMotionTrackSeconds} seconds.</p>}
         <div className="video-preview-wrap">
           <div className="video-frame" style={{
             aspectRatio: dimensions.width + ' / ' + dimensions.height,
@@ -485,7 +617,10 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
               height: quarterTurn ? (dimensions.width / dimensions.height * 100) + '%' : '100%',
               transform: 'translate(-50%, -50%) rotate(' + edit.rotation + 'deg)',
             }}>
-              <video
+              <div className="video-preview-layer" style={{
+                opacity: pictureOpacity * transition.outgoingOpacity, translate: transition.outgoingTranslate,
+                filter: transition.outgoingBlur ? `blur(${transition.outgoingBlur}px)` : undefined,
+              }}><video
                 key={previewClip.id} ref={video} data-clip={previewClip.id} src={previewSource.url}
                 playsInline preload="auto" aria-label="Video editing preview"
                 onLoadedMetadata={(event) => applySeek(event.currentTarget)}
@@ -494,23 +629,22 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
                 onEnded={advance}
                 onError={() => setError('This source cannot be previewed. MP4 with H.264 and WebM work best for playback.')}
                 style={{
-                  filter: previewFilter(clipLookEffects(edit.effects, previewClip.look)),
-                  opacity: pictureOpacity * transition.outgoingOpacity,
+                  filter: previewFilter(clipLookEffects(edit.effects, previewClip.look), previewClip.effect),
                   transform: previewTransform(previewClip, elapsed),
-                  translate: transition.outgoingTranslate,
                 }}
-              />
-              {nextClip && nextSource && overlap > 0 && <video key={'transition-' + nextClip.id}
-                ref={transitionVideo} className="video-transition-preview" src={nextSource.url}
-                preload="auto" playsInline aria-hidden="true"
-                style={{
-                  filter: previewFilter(clipLookEffects(edit.effects, nextClip.look)),
-                  opacity: transition.incomingOpacity,
+              /></div>
+              {nextClip && nextSource && overlap > 0 && <div className="video-preview-layer video-transition-preview" style={{
+                  opacity: transition.incomingOpacity * previewOpacity(nextClip, sourceTimeAt(nextClip, transitionElapsed)),
                   clipPath: transition.incomingClipPath,
                   maskImage: transition.incomingMaskImage,
-                  transform: previewTransform(nextClip, transitionElapsed),
                   translate: transition.incomingTranslate,
-                }} />}
+                  scale: transition.incomingScale,
+                  filter: transition.incomingBlur ? `blur(${transition.incomingBlur}px)` : undefined,
+                }}><video key={'transition-' + nextClip.id} ref={transitionVideo} src={nextSource.url}
+                  preload="auto" playsInline aria-hidden="true" style={{
+                    filter: previewFilter(clipLookEffects(edit.effects, nextClip.look), nextClip.effect),
+                    transform: previewTransform(nextClip, transitionElapsed),
+                  }} /></div>}
               {cropped && <div className="video-crop-guide" aria-label="Export crop guide" style={{
                 left: edit.crop.x + '%', top: edit.crop.y + '%', width: edit.crop.width + '%', height: edit.crop.height + '%',
               }} />}
@@ -519,24 +653,42 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
               <button key={overlay.id} disabled={disabled} className="video-image-preview"
                 aria-label={'Edit image ' + overlay.name}
                 onClick={() => { setImageId(overlay.id); setTab('image') }}
-                style={{ left: overlay.x + '%', top: overlay.y + '%', width: overlay.width + '%', opacity: overlay.opacity,
-                  transform: 'translate(' + -overlay.x + '%,' + -overlay.y + '%)' }}>
+                style={visualLayerStyle(overlay, playhead)}>
                 <img src={overlay.dataUrl} alt={overlay.name} />
               </button>,
             )}
-            {edit.overlays.filter((overlay) => playhead >= overlay.start && playhead <= overlay.end).map((overlay) =>
-              <button key={overlay.id} disabled={disabled} className={'video-text-preview' + (overlay.background ? ' has-background' : '')}
+            {(edit.videoLayers ?? []).filter((layer) => playhead >= layer.start && playhead < layer.end).map((layer) => {
+              const item = mediaById.get(layer.sourceId)
+              if (!item) return null
+              return <button key={layer.id} disabled={disabled} className="video-image-preview" aria-label={'Edit picture-in-picture ' + layer.name}
+                onClick={() => { setImageId(layer.id); setTab('image') }} style={visualLayerStyle(layer, playhead)}>
+                <VideoLayerPlayer layer={layer} url={item.url} time={playhead} playing={playing} />
+              </button>
+            })}
+            {edit.overlays.filter((overlay) => playhead >= overlay.start && playhead <= overlay.end).map((overlay) => {
+              const animation = layerAnimationAt(overlay, playhead)
+              const tracking = trackingOffset(overlay.tracking, playhead)
+              return <button key={overlay.id} disabled={disabled} className={'video-text-preview' + (overlay.background ? ' has-background' : '')}
                 onClick={() => { setTextId(overlay.id); setTab('text') }}
-                style={{ left: overlay.x + '%', top: overlay.y + '%', color: overlay.color,
+                style={{ left: (overlay.x + tracking.x + 100 * animation.x) + '%', top: (overlay.y + tracking.y + 100 * animation.y) + '%', color: overlay.color,
+                  opacity: animation.opacity, pointerEvents: animation.opacity === 0 ? 'none' : undefined,
                   transform: 'translate(' + -overlay.x + '%,' + -overlay.y + '%)',
                   fontSize: 'max(10px, ' + (overlay.fontSize / dimensions.width * 100) + 'cqw)' }}>
                 {overlay.text}
-              </button>,
-            )}
+              </button>
+            })}
+            {target && <button ref={trackingPoint} type="button" className="video-track-point" aria-label="Choose tracking point in the preview"
+              onClick={(event) => {
+                const rect = (event.currentTarget.parentElement?.querySelector('.video-crop-guide') ?? event.currentTarget).getBoundingClientRect()
+                if (!event.detail) { trackFrom(50, 50); return }
+                const x = (event.clientX - rect.left) / rect.width
+                const y = (event.clientY - rect.top) / rect.height
+                if (x >= 0 && x <= 1 && y >= 0 && y <= 1) trackFrom(100 * x, 100 * y)
+              }}><Crosshair size={22} aria-hidden="true" /></button>}
           </div>
         </div>
         <div className="video-playback">
-          <button className="video-play-button" disabled={disabled} aria-label={playing ? 'Pause edit preview' : 'Play edited sequence'} onClick={togglePlay}>
+          <button className="video-play-button" disabled={disabled || !!target} aria-label={playing ? 'Pause edit preview' : 'Play edited sequence'} onClick={togglePlay}>
             {playing ? <Pause size={18} /> : <Play size={18} fill="currentColor" />}
           </button>
           <strong>{timecode(playhead)}</strong><span>/ {timecode(duration)}</span>
@@ -558,6 +710,7 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
             overlays={[
               ...edit.overlays.map((item) => ({ ...item, kind: 'text' as const, label: item.text })),
               ...(edit.images ?? []).map((item) => ({ ...item, kind: 'image' as const, label: item.name })),
+              ...(edit.videoLayers ?? []).map((item) => ({ ...item, kind: 'video' as const, label: item.name })),
             ]}
             soundtracks={tracks.map((track) => ({ ...track, name: mediaById.get(track.sourceId)?.name ?? 'Audio clip' }))}
             selectedSoundtrackId={soundtrackId} onSelectSoundtrack={selectTrack}
@@ -568,8 +721,9 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
             onSelectOverlay={(id, type) => {
               if (type === 'text') setTextId(id)
               else setImageId(id)
-              setTab(type)
-              const overlay = type === 'text' ? edit.overlays.find((item) => item.id === id) : edit.images?.find((item) => item.id === id)
+              setTab(type === 'text' ? 'text' : 'image')
+              const layers = type === 'text' ? edit.overlays : type === 'image' ? edit.images : edit.videoLayers
+              const overlay = layers?.find((item) => item.id === id)
               if (overlay) seekOutput(overlay.start)
             }} />
           <div className="video-timeline-heading video-media-heading">
@@ -601,8 +755,16 @@ export function VideoEditor({ source, initialMedia = [], project, inline = false
           <strong>Your video is ready</strong><p>{timecode(result.duration)} · {fileSize(result.size)} · {result.path}</p>
         </div><button className="utility-button" onClick={() => void videoEditorApi().openExport(result.id).catch((failure: unknown) => setError(messageOf(failure)))}><Play size={15} />Open video</button></div>}
       </div>
-      <VideoInspector tab={tab} setTab={setTab} edit={edit} change={change} selectedIndex={selectedIndex}
+      <VideoInspector tab={tab} setTab={(value) => { setTarget(undefined); setTab(value) }} edit={edit} change={change} selectedIndex={selectedIndex}
         source={selectedSource} hasAudio={hasAudio} duration={duration} selectedText={selectedText} selectedImage={selectedImage}
+        playhead={playhead} canCaption={canCaption} captionFontSize={captionFontSize} onGenerateCaptions={generateCaptions}
+        onTrackMotion={chooseTrackingPoint} trackingId={target?.id}
+        cutoutControls={<CutoutControls key={selectedClip.id} clip={selectedClip} source={selectedSource} produced={cutoutResult}
+          onCreate={createCutout} onOverlay={(item) => addVideoLayer(item)} />}
+        videos={videos} selectedPicture={selectedPicture} addVideoLayer={addVideoLayer}
+        clipTime={sourceTimeAt(selectedClip, playhead - offsets[selectedIndex])}
+        seekSelectedClip={(time) => seekClip(selectedIndex, time)}
+        previewTransition={() => seekOutput(Math.max(offsets[selectedIndex], offsets[selectedIndex + 1] - 0.25), true)}
         selectText={setTextId} selectImage={setImageId} addImage={addImage} selectClip={selectClip} updateClip={updateClip}
         moveClip={moveClip} removeClip={removeClip} duplicateClip={duplicateClip} busy={disabled}
         soundtrackControls={<SoundtrackControls tracks={tracks} sources={mediaById} selectedId={soundtrackId}

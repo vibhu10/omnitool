@@ -3,6 +3,7 @@ import type { ScreenRecorderApi } from '../src/features/screen-recorder/types/re
 import type { DesktopToolsApi, DocumentsApi, WorkspaceApi, WorkspaceData } from '../src/shared/types/desktop'
 import type { VideoEditorApi, VideoExportProgress } from '../src/shared/types/video-editor'
 import type { BillingApi } from '../src/shared/types/billing'
+import type { ResumeApi } from '../src/shared/types/resume'
 
 function subscribe(channel: string, callback: () => void) {
   const listener = () => callback()
@@ -74,6 +75,10 @@ const videoEditor: VideoEditorApi = {
   export: (request) => ipcRenderer.invoke('videoEditor:export', request),
   cancelExport: (jobId) => ipcRenderer.invoke('videoEditor:cancelExport', jobId),
   openExport: (id) => ipcRenderer.invoke('videoEditor:openExport', id),
+  autoCaption: (request) => ipcRenderer.invoke('videoEditor:autoCaption', request),
+  trackMotion: (request) => ipcRenderer.invoke('videoEditor:trackMotion', request),
+  cutout: (request) => ipcRenderer.invoke('videoEditor:cutout', request),
+  cancelAnalysis: (id) => ipcRenderer.invoke('videoEditor:cancelAnalysis', id),
   onProgress: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: VideoExportProgress) => callback(progress)
     ipcRenderer.on('videoEditor:progress', listener)
@@ -95,9 +100,14 @@ const tools: DesktopToolsApi = {
 }
 const billing: BillingApi = {
   status: () => ipcRenderer.invoke('billing:status'),
-  checkout: () => ipcRenderer.invoke('billing:checkout'),
+  checkout: (provider) => ipcRenderer.invoke('billing:checkout', provider),
   portal: () => ipcRenderer.invoke('billing:portal'),
   restore: (key) => ipcRenderer.invoke('billing:restore', key),
   recoveryKey: () => ipcRenderer.invoke('billing:recoveryKey'),
 }
-contextBridge.exposeInMainWorld('omniTool', { screenRecorder, workspace, documents, videoEditor, tools, billing })
+const resume: ResumeApi = {
+  exportPdf: (draft) => ipcRenderer.invoke('resume:exportPdf', draft),
+  aiAvailable: () => ipcRenderer.invoke('resume:aiAvailable'),
+  review: (request) => ipcRenderer.invoke('resume:review', request),
+}
+contextBridge.exposeInMainWorld('omniTool', { screenRecorder, workspace, documents, videoEditor, tools, billing, resume })

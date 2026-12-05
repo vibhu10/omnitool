@@ -9,9 +9,9 @@ import {
 const icons: Record<string, LucideIcon> = {
   'screen-recorder': AppWindow, 'pdf-tools': FileText, 'color-picker': Palette,
   'website-inspector': Globe, notes: StickyNote, clipboard: Clipboard,
-  reminders: Bell, settings: Settings, 'file-studio': Image, 'video-studio': Film,
+  reminders: Bell, settings: Settings, 'file-studio': Image, 'video-studio': Film, 'resume-builder': FileText,
 }
-const routeKey = (index: number) => (index + 1) % 10
+const routeKey = (index: number) => index >= 0 && index < 10 ? (index + 1) % 10 : undefined
 
 type Props = {
   activeRouteId: string
@@ -151,7 +151,7 @@ export function DashboardLayout({ activeRouteId, routes, onNavigate, onOpenPdf, 
                     onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setIndex(position)} onClick={() => openTool(route.id)}>
                     <span className="command-result-icon"><Icon size={18} /></span>
                     <span><strong>{route.label}</strong><small>{route.description}</small></span>
-                    <kbd>{key} {routeKey(routes.indexOf(route))}</kbd>
+                    {routeKey(routes.indexOf(route)) !== undefined && <kbd>{key} {routeKey(routes.indexOf(route))}</kbd>}
                   </button>
                 })}
                 {!matches.length && <p className="command-empty">No tools match “{query}”.</p>}
@@ -176,7 +176,7 @@ export function DashboardLayout({ activeRouteId, routes, onNavigate, onOpenPdf, 
         {routes.map((route, position) => {
           const Icon = icons[route.id] ?? AppWindow
           return <button className="tool-catalog-card" key={route.id} type="button" aria-current={route.id === activeRouteId ? 'page' : undefined} onClick={() => openTool(route.id)}>
-            <span className="tool-card-icon"><Icon size={20} /></span><kbd>{key} {routeKey(position)}</kbd>
+            <span className="tool-card-icon"><Icon size={20} /></span>{routeKey(position) !== undefined && <kbd>{key} {routeKey(position)}</kbd>}
             <strong>{route.label}</strong><small>{route.description}</small>
           </button>
         })}
@@ -195,7 +195,7 @@ export function DashboardLayout({ activeRouteId, routes, onNavigate, onOpenPdf, 
         <div><dt>Show keyboard shortcuts</dt><dd><kbd>F1</kbd></dd></div>
       </dl>
       <h3>Switch tools</h3>
-      <dl className="shortcut-list shortcut-tools">{routes.map((route, position) => <div key={route.id}><dt>{route.label}</dt><dd><kbd>{key}</kbd><kbd>{routeKey(position)}</kbd></dd></div>)}</dl>
+      <dl className="shortcut-list shortcut-tools">{routes.slice(0, 10).map((route, position) => <div key={route.id}><dt>{route.label}</dt><dd><kbd>{key}</kbd><kbd>{routeKey(position)}</kbd></dd></div>)}</dl>
     </dialog>
   </div>
 }

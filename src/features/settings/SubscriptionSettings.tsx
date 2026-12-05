@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ExternalLink, Sparkles } from 'lucide-react'
 import { desktop, messageOf } from '../../shared/services/desktop'
-import type { BillingStatus } from '../../shared/types/billing'
+import type { BillingProvider, BillingStatus } from '../../shared/types/billing'
 
 export function SubscriptionSettings() {
   const [status, setStatus] = useState<BillingStatus>()
@@ -28,6 +28,11 @@ export function SubscriptionSettings() {
     finally { setBusy(false) }
   }
   const refresh = () => perform(async () => { setStatus(await desktop().billing.status()) })
+  const checkout = (provider: BillingProvider) => perform(async () => {
+    await desktop().billing.checkout(provider)
+    setStatus(await desktop().billing.status())
+    setNotice('Checkout opened in your browser. Come back and refresh when you finish.')
+  })
   return <section className="settings-section" aria-label="Subscription">
     <h4><Sparkles size={17} /> Subscription</h4>
     <div className="setting-row"><div>
@@ -35,15 +40,19 @@ export function SubscriptionSettings() {
       <p>Core tools, standard transitions, and local export.</p>
     </div></div>
     <div className="setting-row"><div><strong>OmniTool Pro</strong>
-      <p>Unlock exports with advanced transitions, clip motion, and color looks. See the price for your region at checkout.</p>
-    </div>{status?.available && <button className="utility-button primary" type="button" disabled={busy} onClick={() => void perform(async () => {
-      if (status.subscribed) await desktop().billing.portal()
-      else {
-        await desktop().billing.checkout()
-        setStatus(await desktop().billing.status())
-        setNotice('Checkout opened in your browser. Come back and refresh when you finish.')
-      }
-    })}><ExternalLink size={15} />{status.subscribed ? 'Manage subscription' : 'Subscribe to Pro'}</button>}</div>
+      <p>Unlock exports with advanced transitions, clip motion, and color looks.</p>
+      {status?.paypalMode && <p>{status.paypalMode === 'sandbox'
+        ? 'PayPal sandbox uses test payments.'
+        : 'PayPal is $7.99 USD per month for eligible international customers.'}</p>}
+    </div>{status?.available && <div className="tool-actions">
+      {status.subscribed
+        ? <button className="utility-button primary" type="button" disabled={busy}
+          onClick={() => void perform(() => desktop().billing.portal())}><ExternalLink size={15} />Manage subscription</button>
+        : status.providers?.map((provider) => <button key={provider} className="utility-button primary" type="button" disabled={busy}
+          onClick={() => void checkout(provider)}><ExternalLink size={15} />
+          {provider === 'stripe' ? 'Subscribe with card' : status.paypalMode === 'sandbox' ? 'Test PayPal checkout' : 'Subscribe with PayPal'}
+        </button>)}
+    </div>}</div>
     {status && !status.available && <p className="muted">Purchase and subscription restore are unavailable in this build.</p>}
     {(status?.available || error) && <div className="tool-actions">
       <button className="utility-button" disabled={busy} onClick={() => void refresh()}>Refresh subscription</button>

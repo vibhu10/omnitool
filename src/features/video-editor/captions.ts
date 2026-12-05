@@ -1,4 +1,8 @@
-type Caption = { text: string; start: number; end: number }
+import type { VideoCaption, VideoTextOverlay } from '../../shared/types/video-editor'
+
+export function captionLayers(captions: VideoCaption[], fontSize: number): VideoTextOverlay[] {
+  return captions.map((caption) => ({ ...caption, id: crypto.randomUUID(), x: 50, y: 87, fontSize, background: true, color: '#FFFFFF' }))
+}
 
 function seconds(value: string) {
   const match = /^(?:(\d{1,3}):)?([0-5]\d):([0-5]\d)[,.](\d{3})$/.exec(value)
@@ -7,7 +11,7 @@ function seconds(value: string) {
 }
 
 export function readCaptions(content: string, duration: number, capacity: number) {
-  const captions: Caption[] = []
+  const captions: VideoCaption[] = []
   let omitted = 0
   const blocks = content.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').split(/\n[\t ]*\n/)
   for (const block of blocks) {
@@ -36,7 +40,7 @@ function srtTime(seconds: number) {
   return `${pad(ms / 3_600_000)}:${pad(ms / 60_000 % 60)}:${pad(ms / 1000 % 60)},${pad(ms % 1000, 3)}`
 }
 
-export function writeCaptions(captions: readonly Caption[], duration: number) {
+export function writeCaptions(captions: readonly VideoCaption[], duration: number) {
   return [...captions].sort((left, right) => left.start - right.start)
     .filter((caption) => caption.text.trim() && caption.start >= 0 &&
       Math.round(Math.min(duration, caption.end) * 1000) > Math.round(caption.start * 1000))

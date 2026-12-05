@@ -16,6 +16,7 @@ export default defineConfig({
     electron({
       main: {
         entry: 'electron/main.ts',
+        vite: { build: { rollupOptions: { external: ['onnxruntime-node'] } } },
         onstart(options) {
           if (!process.env.OMNITOOL_BROWSER_ONLY) options.startup()
         },

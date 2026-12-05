@@ -72,6 +72,11 @@ function referencedMedia(input: unknown) {
     const clip = recordValue(value)
     if (clip.sourceId !== undefined) references.set(idValue(clip.sourceId), 'video')
   }
+  if (edit.videoLayers !== undefined) {
+    if (!Array.isArray(edit.videoLayers) || edit.videoLayers.length > 4)
+      throw new Error('Use up to 4 picture-in-picture clips.')
+    for (const value of edit.videoLayers) references.set(idValue(recordValue(value).sourceId), 'video')
+  }
   if (edit.soundtracks !== undefined) {
     if (!Array.isArray(edit.soundtracks) || edit.soundtracks.length > 8)
       throw new Error('Keep up to 8 soundtracks in a project.')
@@ -226,10 +231,15 @@ export function createVideoProjectOperations({
       const track = recordValue(value)
       return { ...track, sourceId: remap(track.sourceId) }
     }) : undefined
+    const videoLayers = Array.isArray(edit.videoLayers) ? edit.videoLayers.map((value) => {
+      const layer = recordValue(value)
+      return { ...layer, sourceId: remap(layer.sourceId) }
+    }) : undefined
     const [primary, ...additional] = entries
     const safeEdit = withoutJob(validateEdit({
       ...edit, jobId: randomUUID(), sourceId: remap(primaryId), segments,
       ...(soundtracks === undefined ? {} : { soundtracks }),
+      ...(videoLayers === undefined ? {} : { videoLayers }),
     }, primary.info, additional.map((entry) => entry.info)))
     commitSources(entries)
     return { edit: safeEdit, sources: entries.map((entry) => entry.info), name: path.parse(projectPath).name }

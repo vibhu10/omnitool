@@ -1,6 +1,7 @@
 import type { PdfEditorExportRequest, PdfFormField } from './pdf-editor'
 
 export type ToolId =
+  | 'resume-builder'
   | 'video-studio'
   | 'file-studio'
   | 'screen-recorder'

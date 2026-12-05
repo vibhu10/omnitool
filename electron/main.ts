@@ -13,6 +13,7 @@ import { registerVideoEditor } from './features/video-editor/ipc'
 import { registerBilling } from './features/billing/ipc'
 import { registerDesktopTools } from './features/desktop-tools/ipc'
 import { registerFileStudio } from './features/file-studio/ipc'
+import { registerResumeExport } from './features/resume/ipc'
 
 const { app, BrowserWindow, Notification, globalShortcut } = electron
 electron.protocol.registerSchemesAsPrivileged([
@@ -198,6 +199,7 @@ app
     const desktopTools = registerDesktopTools(register, () => win)
     cancelDesktopColorPick = desktopTools.cancel
     registerFileStudio(register)
+    registerResumeExport(register, () => win)
     createWindow()
     globalShortcut.register('CommandOrControl+Shift+C', () => { void desktopTools.pickGlobalColor() })
     globalShortcut.register('CommandOrControl+Shift+Space', () => {

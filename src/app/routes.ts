@@ -10,6 +10,7 @@ import { WebsiteInspectorPage } from '../features/website-inspector/WebsiteInspe
 const PdfToolsPage = lazy(() => import('../features/pdf-tools/PdfToolsPage').then((module) => ({ default: module.PdfToolsPage })))
 const FileStudioPage = lazy(() => import('../features/file-studio/FileStudioPage').then((module) => ({ default: module.FileStudioPage })))
 const VideoStudioPage = lazy(() => import('../features/video-editor/VideoStudioPage').then((module) => ({ default: module.VideoStudioPage })))
+const ResumeBuilderPage = lazy(() => import('../features/resume-builder/ResumeBuilderPage').then((module) => ({ default: module.ResumeBuilderPage })))
 
 export type RouteConfig = {
   id: string
@@ -122,5 +123,15 @@ export const routes: RouteConfig[] = [
     shortcut: 'V',
     accent: '#e58edf',
     component: VideoStudioPage,
+  },
+  {
+    id: 'resume-builder',
+    label: 'Resume Builder',
+    description: 'Create a resume, import previous work, and get editing feedback.',
+    icon: 'CV',
+    category: 'Writing',
+    shortcut: '',
+    accent: '#34a989',
+    component: ResumeBuilderPage,
   },
 ]

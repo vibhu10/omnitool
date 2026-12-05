@@ -11,3 +11,12 @@ Gyan Doshi under the GPL. See the exact upstream build and source below.
 Binary distribution: https://github.com/GyanD/codexffmpeg/releases/tag/9.1
 Windows build source and configuration: https://www.gyan.dev/ffmpeg/builds/
 FFmpeg source release: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+
+Video Studio includes whisper.cpp 1.8.4 (MIT) and the quantized Whisper
+base model (MIT), PPHumanSeg from OpenCV Zoo (Apache License 2.0), and
+ONNX Runtime 1.31.1 (MIT). License and notice files are in video-ai/.
+
+https://github.com/ggml-org/whisper.cpp/tree/v1.8.4
+https://huggingface.co/ggerganov/whisper.cpp
+https://github.com/opencv/opencv_zoo/tree/main/models/human_segmentation_pphumanseg
+https://github.com/microsoft/onnxruntime/tree/v1.31.1

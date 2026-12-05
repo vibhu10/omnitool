@@ -7,7 +7,8 @@ import { spawn } from 'node:child_process'
 import { buildVideoFilters, validateVideoEdit } from '../../electron/features/video-editor/edit'
 import { timelineDuration, timelineOffsets, transitionDuration } from '../../src/features/video-editor/timeline'
 import type { VideoEditRequest, VideoSource } from '../../src/shared/types/video-editor'
-import { usesProVideoEffects } from '../../src/shared/types/video-editor'
+import { usesProVideoEffects, videoTransitionOptions } from '../../src/shared/types/video-editor'
+import { clipPlaybackAt, poseAt, sourceTimeAt } from '../../src/features/video-editor/clip-timing'
 
 const source: VideoSource = { id: 'video-source', name: 'fixture.mp4', url: 'omni-video://source/video-source', duration: 6, width: 320, height: 180, hasAudio: true, size: 1 }
 const edit: VideoEditRequest = { jobId: 'video-job', sourceId: source.id, segments: [{ start: 0, end: 1 }, { start: 3, end: 5 }], overlays: [], rotation: 0, crop: { x: 0, y: 0, width: 100, height: 100 }, resolution: 'original', volume: 0.5, format: 'mp4' }
@@ -50,6 +51,16 @@ test('cut and muted exports include only selected ranges and omit an audio map',
   assert.match(output.filter, /trim=start=0:end=1/)
   assert.match(output.filter, /trim=start=3:end=5/)
   assert.doesNotMatch(output.filter, /atrim|joinedAudio|volume=/)
+})
+
+test('speed ramps round-trip playhead positions and retain their timing when cut', () => {
+  const clip = validateVideoEdit({ ...edit, segments: [{ start: 0.2, end: 5.2, speedCurve: [0.5, 1, 2, 0.8] }] }, source).segments[0]
+  for (const time of [0.2, 0.56, 1, 1.75, 2.86, 3.4, 4.93, 5.2]) {
+    assert.ok(Math.abs(sourceTimeAt(clip, clipPlaybackAt(clip, time).time) - time) < 1e-8)
+  }
+  const halves = [{ ...clip, end: 2.71 }, { ...clip, start: 2.71 }]
+  assert.ok(Math.abs(timelineDuration([clip]) - timelineDuration(halves)) < 1e-8)
+  assert.throws(() => validateVideoEdit({ ...edit, segments: [{ ...clip, speedCurve: [0.2, 1, 2, 3] }] }, source), /speed curve point/)
 })
 
 test('overlap and soundtrack validation share the reduced timeline duration', () => {
@@ -177,4 +188,45 @@ test('native video export cuts, combines, captions, crops and preserves audio', 
     '-filter_complex', animated.filter, '-map', '[video]', '-c:v', 'libx264', creativeOutput])
   const length = Number(await run(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', creativeOutput]))
   assert.ok(Math.abs(length - 2.75) < 0.15)
+
+  const advanced = validateVideoEdit({
+    ...edit, overlays: captioned.overlays.map((overlay) => ({ ...overlay, animation: { enter: 'slide-up', exit: 'fade', duration: 0.4 },
+      tracking: [{ time: 0.2, x: 28, y: 50 }, { time: 0.85, x: 40, y: 47 }, { time: 1.3, x: 45, y: 50 }],
+    })),
+    images: imageRequest.images!.map((image) => ({ ...image, animation: { enter: 'slide-left', exit: 'slide-right', duration: 0.25 } })),
+    videoLayers: [{ id: 'pip', name: secondVideo.name, sourceId: secondVideo.id, x: 92, y: 8, width: 32, opacity: 1,
+      start: 0.5, end: 1.5, inPoint: 0.3, animation: { enter: 'fade', duration: 0.2 } }],
+    segments: [
+      { start: 0, end: 2.7, speedCurve: [0.7, 1.4, 1.1, 2], keyframes: [
+        { time: 0, x: 50, y: 50, scale: 1, rotation: 0, easing: 'ease-in' },
+        { time: 1.5, x: 65, y: 65, scale: 1.5, rotation: 12, easing: 'hold' },
+        { time: 2.5, x: 40, y: 55, scale: 1.2, rotation: -5, easing: 'linear' },
+      ], effect: { kind: 'negative', strength: 0.4 }, transition: { kind: 'curtain-open', duration: 0.3 } },
+      { ...edit.segments[1], effect: { kind: 'sepia', strength: 0.5 } },
+    ],
+  }, source, [secondVideo])
+  const frames = advanced.segments[0].keyframes!
+  assert.equal(poseAt(frames, 0.75).scale, 1.125)
+  assert.equal(poseAt(frames, 2).rotation, 12)
+  assert.equal(poseAt(frames, 2.5).rotation, -5)
+  assert.throws(() => validateVideoEdit({ ...advanced, segments: [{ ...advanced.segments[0], keyframes: [frames[0], frames[0]] }] }, source, [secondVideo]), /ordered/)
+  assert.equal(usesProVideoEffects({ segments: [{ start: 0, end: 3, keyframes: frames }] }), false)
+  assert.equal(usesProVideoEffects({ segments: edit.segments, videoLayers: advanced.videoLayers }), true)
+  const composed = buildVideoFilters(advanced, source, [path.basename(textFile)], font, [secondVideo])
+  const proOutput = path.join(directory, 'advanced.mp4')
+  await run(ffmpeg, ['-hide_banner', '-y', '-filter_complex_threads', '1', '-i', input, '-i', square, '-loop', '1', '-i', logo, '-filter_complex', composed.filter,
+    '-map', '[video]', '-map', '[audio]', '-c:v', 'libx264', '-c:a', 'aac', proOutput])
+  const proLength = Number(await run(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', proOutput]))
+  assert.ok(Math.abs(proLength - composed.duration) < 0.15)
+  const pixelFile = path.join(directory, 'pixel.rgb')
+  await run(ffmpeg, ['-v', 'error', '-ss', '0.85', '-i', proOutput, '-vf', 'crop=2:2:260:40', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', pixelFile])
+  const [red, green, blue] = await fs.readFile(pixelFile)
+  assert.ok(blue > 170 && red < 40 && green < 40, `The picture-in-picture is visible at its selected position (${[red, green, blue]})`)
+
+  // Exercise every native transition name with the FFmpeg binary shipped in the app.
+  for (const { kind } of videoTransitionOptions) {
+    const request = { ...edit, volume: 0, segments: [{ start: 0, end: 0.3, transition: { kind, duration: 0.1 } }, { start: 0.35, end: 0.65 }] }
+    const graph = buildVideoFilters(request, { ...source, width: 64, height: 48 }, [])
+    await run(ffmpeg, ['-v', 'error', '-filter_complex_threads', '1', '-i', input, '-filter_complex', graph.filter, '-map', '[video]', '-f', 'null', '-'])
+  }
 })

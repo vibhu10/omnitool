@@ -13,11 +13,27 @@
 .video-frame { position: relative; width: 100%; max-height: 440px; overflow: hidden; background: #000; border-radius: 6px; container-type: inline-size; }
 .video-rotation { position: absolute; left: 50%; top: 50%; }
 .video-rotation video { display: block; width: 100%; height: 100%; object-fit: contain; }
-.video-transition-preview { position: absolute; inset: 0; pointer-events: none; }
+.video-preview-layer { position: absolute; inset: 0; overflow: hidden; }
+.video-transition-preview { pointer-events: none; }
 .video-project-notice { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--accent-text); }
 .video-soundtracks { display: grid; gap: 10px; border-top: 1px solid var(--border-soft); margin-top: 5px; padding-top: 14px; }
 .video-soundtracks-head { display: flex; align-items: center; gap: 8px; color: var(--accent-text); }
 .video-soundtracks-head h4 { margin: 0; font-size: 13px; }
+.video-animation h3 { display: flex; gap: 8px; align-items: center; }
+.video-keyframe-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.video-keyframe-list button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent-text); background: var(--accent-soft); }
+.video-control-details { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--surface-raised); padding: 10px; }
+.video-control-details > summary { color: var(--text); cursor: pointer; font-size: 12px; }
+.video-control-details > :not(summary) { margin-top: 10px; }
+.video-assist-controls { display: grid; gap: 12px; }
+.video-assist-controls .video-cutout-source { margin-top: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.video-cutout-result { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border-soft); border-radius: 8px; overflow-wrap: anywhere; font-size: 12px; }
+.video-processing, .video-track-instruction { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--surface); font-size: 12px; }
+.video-processing { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.video-processing progress { min-width: 60px; flex: 1; accent-color: var(--accent); }
+.video-track-point { position: absolute; inset: 0; z-index: 2; border: 2px solid #b4c1ff; background: transparent; color: #e2e7ff; cursor: crosshair; }
+.video-track-point svg { position: absolute; top: 10px; right: 10px; filter: drop-shadow(0 1px 4px #000); }
+.video-track-point:focus-visible { outline: 2px dashed #fff; outline-offset: -6px; }
 .video-crop-guide { position: absolute; border: 2px dashed #a9b6ff; pointer-events: none; box-shadow: 0 0 0 2000px #0008; }
 .video-crop-guide span { position: absolute; left: 5px; top: 5px; background: #111b38dd; padding: 4px 8px; color: white; font-size: 10px; white-space: nowrap; }
 .video-text-preview { position: absolute; max-width: 95%; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid transparent; background: transparent; padding: 6px 10px; font-family: Arial, sans-serif; line-height: 1.2; cursor: pointer; text-align: center; }
@@ -32,10 +48,10 @@
 .video-timeline-heading h3 { margin: 5px 0 0; font-size: 16px; letter-spacing: -.3px; }
 .video-helper { color: var(--muted); font-size: 11px; line-height: 1.8; }
 .video-inspector { background: var(--surface); border-left: 1px solid var(--border-soft); overflow-y: auto; min-width: 0; }
-.video-tool-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.video-tool-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); position: sticky; top: 0; background: var(--surface); z-index: 2; }
 .video-export-pro { padding: 4px 7px; border: 1px solid var(--border-soft); border-radius: 6px; font-size: 11px; color: var(--accent-text); }
 .video-image-preview { position: absolute; padding: 0; border: 1px solid transparent; background: transparent; cursor: pointer; }
-.video-image-preview img { width: 100%; display: block; }
+.video-image-preview :is(img, video) { width: 100%; display: block; }
 .video-image-preview:hover { border-color: #b4c1ff; }
 .video-inspector input[hidden] { display: none; }
 .video-tool-tabs button { display: grid; justify-items: center; gap: 6px; padding: 9px 3px; border: 0; background: transparent; color: var(--subtle); border-radius: 8px; cursor: pointer; font-size: 10px; }

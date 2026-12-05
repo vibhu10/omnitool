@@ -9,6 +9,7 @@ declare namespace NodeJS {
 interface Window {
   omniTool?: {
     billing: import('../src/shared/types/billing').BillingApi
+    resume: import('../src/shared/types/resume').ResumeApi
     videoEditor: import('../src/shared/types/video-editor').VideoEditorApi
     screenRecorder: import('../src/features/screen-recorder/types/recording').ScreenRecorderApi
     workspace: import('../src/shared/types/desktop').WorkspaceApi

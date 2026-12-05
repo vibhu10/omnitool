@@ -1,4 +1,5 @@
 import type { VideoClipLook, VideoEditRequest, VideoEffects, VideoLookKind, VideoMotion, VideoMotionKind, VideoSegment, VideoSource, VideoTransition } from '../../shared/types/video-editor'
+import { clipPlaybackAt, poseAt, sourceTimeAt } from './clip-timing'
 
 export const defaultEffects = { brightness: 0, contrast: 1, saturation: 1 }
 
@@ -9,6 +10,10 @@ const looks: Record<VideoLookKind, VideoEffects> = {
   muted: { brightness: 0.01, contrast: 0.94, saturation: 0.48 },
   bright: { brightness: 0.09, contrast: 1.07, saturation: 1.12 },
   dramatic: { brightness: -0.04, contrast: 1.36, saturation: 0.91 },
+  matte: { brightness: 0.07, contrast: 0.79, saturation: 0.85 },
+  'high-key': { brightness: 0.15, contrast: 0.96, saturation: 0.77 },
+  'low-key': { brightness: -0.13, contrast: 1.21, saturation: 0.82 },
+  documentary: { brightness: 0.025, contrast: 1.16, saturation: 0.78 },
 }
 
 export function clipLookEffects(base: VideoEffects | undefined, look: VideoClipLook | undefined) {
@@ -46,13 +51,17 @@ export function clipMotionDuration(segment: VideoSegment) {
 
 /** Convert the same viewport used by the native exporter to CSS translation in frame percentages. */
 export function clipMotionTransform(segment: VideoSegment, elapsedOutputSeconds: number) {
-  if (!segment.motion) return { x: 0, y: 0, scale: 1 }
+  if (segment.keyframes?.length) {
+    const pose = poseAt(segment.keyframes, sourceTimeAt(segment, elapsedOutputSeconds))
+    return { x: pose.x - 50, y: pose.y - 50, scale: pose.scale, rotation: pose.rotation }
+  }
+  if (!segment.motion) return { x: 0, y: 0, scale: 1, rotation: 0 }
   const { start, end } = clipMotionPath(segment.motion)
   const ratio = Math.min(1, Math.max(0, elapsedOutputSeconds / clipMotionDuration(segment)))
   const progress = ratio * ratio * (3 - 2 * ratio)
   const scale = start.scale + (end.scale - start.scale) * progress
   const position = (from: number, to: number) => (0.5 - (from + (to - from) * progress)) * (scale - 1) * 100
-  return { x: position(start.x, end.x), y: position(start.y, end.y), scale }
+  return { x: position(start.x, end.x), y: position(start.y, end.y), scale, rotation: 0 }
 }
 
 type TransitionPreview = {
@@ -62,6 +71,9 @@ type TransitionPreview = {
   incomingMaskImage?: string
   incomingTranslate?: string
   outgoingTranslate?: string
+  incomingScale?: number
+  incomingBlur?: number
+  outgoingBlur?: number
   backgroundColor?: string
 }
 
@@ -90,6 +102,37 @@ export function transitionPreview(kind: VideoTransition['kind'] | undefined, pro
       return { ...base, incomingTranslate: `${remaining}% 0`, outgoingTranslate: `${-reveal}% 0` }
     case 'slide-right':
       return { ...base, incomingTranslate: `${-remaining}% 0`, outgoingTranslate: `${reveal}% 0` }
+    case 'slide-up':
+      return { ...base, incomingTranslate: `0 ${remaining}%`, outgoingTranslate: `0 ${-reveal}%` }
+    case 'slide-down':
+      return { ...base, incomingTranslate: `0 ${-remaining}%`, outgoingTranslate: `0 ${reveal}%` }
+    case 'cover-left': return { ...base, incomingTranslate: `${remaining}% 0` }
+    case 'cover-right': return { ...base, incomingTranslate: `${-remaining}% 0` }
+    case 'cover-up': return { ...base, incomingTranslate: `0 ${remaining}%` }
+    case 'cover-down': return { ...base, incomingTranslate: `0 ${-remaining}%` }
+    case 'reveal-left': return { ...base, outgoingTranslate: `${-reveal}% 0`, incomingClipPath: `inset(0 0 0 ${remaining}%)` }
+    case 'reveal-right': return { ...base, outgoingTranslate: `${reveal}% 0`, incomingClipPath: `inset(0 ${remaining}% 0 0)` }
+    case 'reveal-up': return { ...base, outgoingTranslate: `0 ${-reveal}%`, incomingClipPath: `inset(${remaining}% 0 0 0)` }
+    case 'reveal-down': return { ...base, outgoingTranslate: `0 ${reveal}%`, incomingClipPath: `inset(0 0 ${remaining}% 0)` }
+    case 'curtain-open': return { ...base, incomingClipPath: `inset(0 ${remaining / 2}%)` }
+    case 'shutter-open': return { ...base, incomingClipPath: `inset(${remaining / 2}% 0)` }
+    case 'curtain-close': return { ...base, incomingMaskImage: `linear-gradient(90deg, #000 ${reveal / 2}%, transparent 0 ${100 - reveal / 2}%, #000 0)` }
+    case 'shutter-close': return { ...base, incomingMaskImage: `linear-gradient(180deg, #000 ${reveal / 2}%, transparent 0 ${100 - reveal / 2}%, #000 0)` }
+    case 'soft-left':
+    case 'soft-right':
+    case 'soft-up':
+    case 'soft-down': {
+      const angle = { 'soft-left': 270, 'soft-right': 90, 'soft-up': 0, 'soft-down': 180 }[kind]
+      const position = 140 * blend - 20
+      return { ...base, incomingMaskImage: `linear-gradient(${angle}deg, #000 ${position - 20}%, transparent ${position + 20}%)` }
+    }
+    case 'zoom-dissolve': return { ...base, incomingOpacity: blend, incomingScale: 1.5 - blend / 2 }
+    case 'blur-dissolve': {
+      const blur = 18 * Math.min(blend, 1 - blend)
+      return { ...base, incomingOpacity: blend, outgoingBlur: blur, incomingBlur: blur }
+    }
+    case 'fast-dissolve': return { ...base, incomingOpacity: 1 - (1 - blend) ** 2 }
+    case 'slow-dissolve': return { ...base, incomingOpacity: blend ** 2 }
     case 'iris-open':
       return { ...base, incomingMaskImage: `radial-gradient(circle farthest-corner, #000 ${300 * blend - 150}%, transparent ${300 * blend - 50}%)` }
     case 'iris-close':
@@ -100,7 +143,7 @@ export function transitionPreview(kind: VideoTransition['kind'] | undefined, pro
 }
 
 export function segmentDuration(segment: VideoSegment) {
-  return (segment.end - segment.start) / (segment.speed ?? 1)
+  return clipPlaybackAt(segment, segment.end).time
 }
 
 export function timelineDuration(segments: VideoSegment[]) {
@@ -131,7 +174,7 @@ export function clipAtTime(segments: VideoSegment[], time: number) {
     if (position < offsets[index]) continue
     const clip = segments[index]
     const elapsed = Math.min(segmentDuration(clip), position - offsets[index])
-    return { index, sourceTime: clip.start + elapsed * (clip.speed ?? 1) }
+    return { index, sourceTime: sourceTimeAt(clip, elapsed) }
   }
   return undefined
 }
@@ -142,7 +185,7 @@ export function fadeDuration(segment: VideoSegment, fade: number | undefined) {
 
 export function previewOpacity(segment: VideoSegment, sourceTime: number) {
   const duration = segmentDuration(segment)
-  const elapsed = (sourceTime - segment.start) / (segment.speed ?? 1)
+  const elapsed = clipPlaybackAt(segment, sourceTime).time
   const fadeIn = fadeDuration(segment, segment.fadeIn)
   const fadeOut = fadeDuration(segment, segment.fadeOut)
   return Math.max(0, Math.min(1, fadeIn ? elapsed / fadeIn : 1, fadeOut ? (duration - elapsed) / fadeOut : 1))

@@ -34,6 +34,7 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       VITE_OMNITOOL_BILLING_ORIGIN: ${{ vars.OMNITOOL_BILLING_ORIGIN }}
+      ONNXRUNTIME_NODE_INSTALL: skip
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -41,6 +42,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Build native offline speech recognizer
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          whisper="$RUNNER_TEMP/omnitool-whisper"
+          git clone --depth 1 --branch v1.8.4 https://github.com/ggml-org/whisper.cpp.git "$whisper"
+          cmake -S "$whisper" -B "$whisper/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_METAL=OFF -DWHISPER_BUILD_TESTS=OFF
+          cmake --build "$whisper/build" --config Release --target whisper-cli --parallel 2
+          echo "OMNITOOL_WHISPER_CLI=$whisper/build/bin/whisper-cli" >> "$GITHUB_ENV"
       - name: Prepare native media archive
         if: runner.os != 'Windows'
         shell: bash

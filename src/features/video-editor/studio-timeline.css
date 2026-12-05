@@ -111,6 +111,8 @@
   white-space: nowrap;
 }
 .studio-track-clip > button > strong { font-size: .72rem; }
+.studio-keyframe-marker { position: absolute; bottom: 2px; translate: -50% 0; fill: currentColor; color: var(--accent-text); pointer-events: none; }
+.studio-track-overlay.is-video { background: var(--accent-soft); color: var(--accent-text); }
 .studio-transition {
   position: absolute;
   z-index: 3;
